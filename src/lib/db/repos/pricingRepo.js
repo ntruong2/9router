@@ -97,11 +97,20 @@ export async function getPricingForModel(provider, model) {
   if (!model) return null;
   const userPricing = await getUserPricing();
   if (provider && userPricing[provider]?.[model]) return userPricing[provider][model];
+  const { getPricingForModel: resolveConst, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
+  // A hand-written gateway price stays authoritative; then the fork's automatic sync
+  // (kv scope pricingAuto, incl. OpenRouter aliases); then the models.dev list price;
+  // the static tables remain the fallback.
+  if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
   const automaticPricing = withOpenRouterAliases(dropNegativeRates(await pricingAutoKv.getAll()));
   if (provider && automaticPricing[provider]?.[model]) return automaticPricing[provider][model];
   const openRouterModel = provider ? `${provider}/${model}` : model;
   if (automaticPricing.openrouter?.[openRouterModel]) return automaticPricing.openrouter[openRouterModel];
-  const { getPricingForModel: resolveConst } = await import("open-sse/providers/pricing.js");
+  if (!isFreeModel(model)) {
+    const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
+    const synced = getCatalogPricing(provider, model);
+    if (synced) return synced;
+  }
   return resolveConst(provider, model);
 }
 
