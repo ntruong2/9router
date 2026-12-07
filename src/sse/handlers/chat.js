@@ -23,6 +23,7 @@ import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "o
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
+import { isChatRejectedImageModel } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
 import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
@@ -284,6 +285,15 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
+
+  // Reject before touching accounts: upstream would 400 on every account and lock them all.
+  if (isChatRejectedImageModel(provider, model)) {
+    log.warn("CHAT", `${provider}/${model} is an image model; rejected on chat endpoint`);
+    return errorResponse(
+      HTTP_STATUS.BAD_REQUEST,
+      `Model ${provider}/${model} is an image model and cannot be used for chat. Use /v1/images/generations or /v1/images/edits.`,
+    );
+  }
 
   // Routing shown in the unified "▶" line (client model → provider/model)
 

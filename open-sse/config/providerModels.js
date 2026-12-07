@@ -87,6 +87,15 @@ export function getModelType(aliasOrId, modelId) {
   return found?.kind || found?.type || null;
 }
 
+// Codex image models only work through /v1/images; the chat/responses endpoint answers
+// 400 "model is not supported when using Codex", which would lock every account for that model.
+const CHAT_REJECTED_IMAGE_PROVIDERS = new Set(["codex"]);
+
+export function isChatRejectedImageModel(providerId, modelId) {
+  if (!CHAT_REJECTED_IMAGE_PROVIDERS.has(providerId)) return false;
+  return getModelType(PROVIDER_ID_TO_ALIAS[providerId] || providerId, modelId) === "image";
+}
+
 // Raw registry entry for a model (suffix-aware) — executor lookups of per-model hints (e.g. defaultLocation).
 export function getModelMeta(aliasOrId, modelId) {
   return findModel(PROVIDER_MODELS[aliasOrId], modelId, aliasOrId) || null;
