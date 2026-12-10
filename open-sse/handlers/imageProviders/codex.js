@@ -156,17 +156,7 @@ function extractStreamError(data) {
   return null;
 }
 
-// OpenAI Images API usage shape ({input_tokens, output_tokens, ...}) for the client-facing body,
-// built from the normalized usage so it only ever carries provider-reported counts.
-function toImagesUsage(usage) {
-  if (!usage) return null;
-  const out = { input_tokens: usage.prompt_tokens, output_tokens: usage.completion_tokens, total_tokens: usage.total_tokens };
-  if (usage.cached_tokens !== undefined) out.input_tokens_details = { cached_tokens: usage.cached_tokens };
-  if (usage.reasoning_tokens !== undefined) out.output_tokens_details = { reasoning_tokens: usage.reasoning_tokens };
-  return out;
-}
-
-function normalizeResponsesUsage(raw) {
+function readImageUsage(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const input = raw.input_tokens ?? raw.prompt_tokens;
   const output = raw.output_tokens ?? raw.completion_tokens;
@@ -181,7 +171,11 @@ function normalizeResponsesUsage(raw) {
   const reasoning = raw.output_tokens_details?.reasoning_tokens ?? raw.completion_tokens_details?.reasoning_tokens;
   if (Number.isSafeInteger(cached) && cached >= 0) usage.cached_tokens = cached;
   if (Number.isSafeInteger(reasoning) && reasoning >= 0) usage.reasoning_tokens = reasoning;
-  return usage;
+  return { reported: raw, tokens: usage };
+}
+
+function imageResult(created, data, usage) {
+  return { created, data, ...(usage ? { usage: usage.reported } : {}) };
 }
 
 function nativeImageSseResponse(result) {
@@ -293,7 +287,8 @@ async function parseStream(response, log, callbacks = {}) {
         if ((eventName === "response.completed" || eventName === "response.done") && dataStr) {
           try {
             const data = JSON.parse(dataStr);
-            usage = normalizeResponsesUsage(data?.response?.usage ?? data?.usage) || usage;
+            // These counters describe the Responses request for virtual image models.
+            usage = readImageUsage(data?.response?.usage ?? data?.usage) || usage;
             for (const item of data?.response?.output || data?.output || []) {
               if (item?.type === "image_generation_call" && item.result) imageB64 = item.result;
             }
@@ -331,9 +326,9 @@ function buildSseResponse(providerResponse, log, onSuccess, onUsage) {
         if (!b64) {
           send("error", { message: upstreamError || "Codex completed without an image. No upstream image result was provided." });
         } else {
-          if (usage && onUsage) await onUsage(usage);
+          if (usage && onUsage) await onUsage(usage.tokens);
           if (onSuccess) await onSuccess();
-          send("done", { created: nowSec(), data: [{ b64_json: b64 }] });
+          send("done", imageResult(nowSec(), [{ b64_json: b64 }], usage));
         }
       } catch (err) {
         send("error", {
@@ -444,14 +439,14 @@ export default {
         }
         throw err;
       }
-      const usage = normalizeResponsesUsage(payload.usage);
-      const result = { created: payload.created || nowSec(), data, ...(usage ? { usage: toImagesUsage(usage) } : {}) };
+      const usage = readImageUsage(payload.usage);
+      const result = imageResult(payload.created || nowSec(), data, usage);
       if (streamToClient) {
-        if (usage && onUsage) await onUsage(usage);
+        if (usage && onUsage) await onUsage(usage.tokens);
         if (onRequestSuccess) await onRequestSuccess();
         return { sseResponse: nativeImageSseResponse(result) };
       }
-      if (usage && onUsage) await onUsage(usage);
+      if (usage && onUsage) await onUsage(usage.tokens);
       return result;
     }
 
@@ -462,8 +457,20 @@ export default {
     if (!b64) {
       throw new Error(upstreamError || "Codex completed without an image. No upstream image result was provided.");
     }
-    if (usage && onUsage) await onUsage(usage);
-    return { created: nowSec(), data: [{ b64_json: b64 }], ...(usage ? { usage: toImagesUsage(usage) } : {}) };
+    if (usage && onUsage) await onUsage(usage.tokens);
+    return imageResult(nowSec(), [{ b64_json: b64 }], usage);
+  },
+  binaryResponseHeaders({ usage }) {
+    const metadata = readImageUsage(usage);
+    if (!metadata) return {};
+    const headers = {
+      "X-Usage-Prompt-Tokens": String(metadata.tokens.prompt_tokens),
+      "X-Usage-Completion-Tokens": String(metadata.tokens.completion_tokens),
+    };
+    if (Number.isSafeInteger(usage.total_tokens) && usage.total_tokens >= 0) {
+      headers["X-Usage-Total-Tokens"] = String(usage.total_tokens);
+    }
+    return { ...headers, "Access-Control-Expose-Headers": Object.keys(headers).join(", ") };
   },
   normalize: (responseBody) => responseBody,
 };
