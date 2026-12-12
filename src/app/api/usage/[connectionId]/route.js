@@ -10,6 +10,7 @@ import { USAGE_APIKEY_PROVIDERS } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { buildQuotaSnapshot, SMART_QUOTA_FETCHED_AT_HEADER } from "@/shared/services/smartQuota.js";
 import { parseQuotaData } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
+import { releaseRateLimitFromUsage } from "@/sse/services/auth.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -155,6 +156,8 @@ const quotaReads = globalThis[Symbol.for("9router.quotaReads")] ??= new Map();
 
 // Dashboard and scheduled reads share a single in-flight request per account.
 export async function readConnectionQuota(connection, force = false) {
+  // A 429-limited account needs a fresh read (not the cached one) to prove its quota is back.
+  if (Number(connection.errorCode) === 429) force = true;
   const pending = quotaReads.get(connection.id);
   if (pending) {
     if (!force || pending.force) return (await pending.result).clone();
@@ -211,6 +214,9 @@ async function fetchConnectionQuota(connection, force) {
     }
   }
 
+  const isRateLimited = Number(connection.errorCode) === 429;
+  const readStartedAt = Date.now();
+
   // Fetch usage from provider API
   let usage = await getUsageForProvider(connection, proxyOptions, { force });
 
@@ -223,6 +229,14 @@ async function fetchConnectionQuota(connection, force) {
       usage = await getUsageForProvider(connection, proxyOptions, { force });
     } catch (retryError) {
       console.warn(`[Usage] ${connection.provider}: force refresh failed: ${retryError.message}`);
+    }
+  }
+
+  if (isRateLimited) {
+    try {
+      await releaseRateLimitFromUsage(connection.id, usage, readStartedAt);
+    } catch (error) {
+      console.warn(`[Usage] ${connection.provider}: failed to release 429 lock: ${error.message}`);
     }
   }
 

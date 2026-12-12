@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { getDefaultPricing, formatCost } from "open-sse/providers/pricing.js";
+import { useDialogBehavior } from "./Modal";
 
 export default function PricingModal({ isOpen, onClose, onSave }) {
   const [pricingData, setPricingData] = useState({});
@@ -10,6 +11,8 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
   const [newProvider, setNewProvider] = useState("");
   const [newModel, setNewModel] = useState("");
   const [modelQuery, setModelQuery] = useState("");
+  const panelRef = useRef(null);
+  useDialogBehavior({ isOpen, onClose, panelRef });
 
   const loadPricing = async () => {
     setLoading(true);
@@ -38,14 +41,6 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
     if (isOpen) loadPricing();
   }, [isOpen]);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
 
   const handlePricingChange = (provider, model, field, value) => {
     const numValue = parseFloat(value);
@@ -124,8 +119,16 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
   const pricingFields = ["input", "output", "cached", "reasoning", "cache_creation"];
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className="flex max-h-[calc(100dvh-0.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl border border-border bg-surface shadow-2xl sm:max-h-[90vh] sm:rounded-2xl" onMouseDown={(event) => event.stopPropagation()}>
+    <div className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4">
+      <div className="absolute inset-0 lg-scrim" onClick={onClose} aria-hidden="true" />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Pricing Configuration"
+        tabIndex={-1}
+        className="relative lg-glass-strong rounded-t-[28px] sm:rounded-[28px] lg-materialize max-w-6xl w-full max-h-[calc(100dvh-0.5rem)] sm:max-h-[90vh] overflow-hidden flex flex-col"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border bg-bg-base/95 p-4 backdrop-blur">
           <div>
@@ -133,9 +136,10 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
             <p className="mt-0.5 text-xs text-text-muted">Rates are in dollars per million tokens</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close pricing configuration"
-            className="flex size-8 items-center justify-center rounded-lg text-text-muted transition hover:bg-bg-hover hover:text-text"
+            className="p-1.5 rounded-full text-text-muted hover:text-text-main hover:bg-white/45 dark:hover:bg-white/8 text-2xl leading-none"
           >
             <span className="material-symbols-outlined text-[20px]">close</span>
           </button>
@@ -206,7 +210,7 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
                         </thead>
                         <tbody className="divide-y divide-border">
                           {models.map(model => (
-                            <tr key={model} className="hover:bg-bg-subtle/50">
+                            <tr key={model} className="hover:bg-surface-2/50">
                               <td className="px-3 py-2 font-medium">{model}</td>
                               {pricingFields.map(field => (
                                 <td key={field} className="px-3 py-2">
@@ -214,9 +218,10 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
                                     type="number"
                                     step="0.01"
                                     min="0"
+                                    aria-label={`${model} ${field} rate`}
                                     value={pricingData[provider][model][field] || 0}
                                     onChange={(e) => handlePricingChange(provider, model, field, e.target.value)}
-                                    className="w-20 px-2 py-1 text-right bg-bg-base border border-border rounded focus:outline-none focus:border-primary"
+                                    className="w-20 px-2 py-1 text-right bg-surface border border-border rounded focus:outline-none focus:border-primary"
                                   />
                                 </td>
                               ))}
@@ -241,23 +246,26 @@ export default function PricingModal({ isOpen, onClose, onSave }) {
         {/* Footer */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border bg-surface p-3 sm:p-4">
           <button
+            type="button"
             onClick={handleReset}
-            className="px-4 py-2 text-sm text-red-500 hover:bg-red-500/10 rounded border border-red-500/20 transition-colors"
+            className="px-4 py-2 text-sm text-red-700 dark:text-red-400 hover:bg-red-500/10 rounded border border-red-500/20 transition-colors"
             disabled={saving}
           >
             Reset to Defaults
           </button>
           <div className="flex gap-2">
             <button
+              type="button"
               onClick={onClose}
-              className="px-4 py-2 text-sm text-text-muted hover:text-text border border-border rounded transition-colors"
+              className="px-4 py-2 text-sm text-text-muted hover:text-text-main border border-border rounded transition-colors"
               disabled={saving}
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleSave}
-              className="px-4 py-2 text-sm bg-primary text-white rounded hover:bg-primary/90 transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-sm bg-[#e56a4a] text-white rounded hover:bg-[#c24a2f] transition-colors disabled:opacity-50"
               disabled={saving}
             >
               {saving ? "Saving..." : "Save Changes"}

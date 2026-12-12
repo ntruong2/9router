@@ -23,8 +23,8 @@ describe("Codex settings refresh", () => {
   it("keeps an unmatched active URL in the custom endpoint slot", async () => {
     const selectorSource = await readSource("../../src/app/(dashboard)/dashboard/cli-tools/components/BaseUrlSelect.js");
 
-    expect(selectorSource).toContain("if (current) {");
-    expect(selectorSource).toContain("setCustomInput(current);");
-    expect(selectorSource).toContain("onChange(current);");
+    // Glass rewrite (ea51fca8): an unmatched configured URL is adopted as-is.
+    expect(selectorSource).toContain("const match = options.find((option) => normalizeUrl(option.url, withV1) === desired);");
+    expect(selectorSource).toContain("onChange(match ? match.url : desired);");
   });
 });
