@@ -40,8 +40,8 @@ export default {
     { id: "openai/tts-1", name: "TTS-1", kind: "tts" },
     { id: "openai/dall-e-3", name: "DALL-E 3 (via OpenRouter)", params: ["size","quality","style","response_format"], kind: "image" },
     { id: "openai/gpt-image-1", name: "GPT Image 1 (via OpenRouter)", params: ["n","size","quality","response_format"], kind: "image" },
-    { id: "google/gemini-nano-banana-3", name: "Nano Banana 3 (via OpenRouter)", params: ["size"], kind: "image" },
-    { id: "google/gemini-nano-banana-2.1", name: "Nano Banana 2.1 (via OpenRouter)", params: ["size"], kind: "image" },
+    { id: "google/gemini-nano-banana-3", name: "Nano Banana 3 (via OpenRouter)", capabilities: ["text2img","edit","multiImage"], params: ["size"], kind: "image" },
+    { id: "google/gemini-nano-banana-2.1", name: "Nano Banana 2.1 (via OpenRouter)", capabilities: ["text2img","edit","multiImage"], params: ["size"], kind: "image" },
     { id: "google/imagen-3.0-generate-002", name: "Imagen 3 (via OpenRouter)", params: ["n","size"], kind: "image" },
     { id: "black-forest-labs/FLUX.1-schnell", name: "FLUX.1 Schnell (via OpenRouter)", params: ["n","size"], kind: "image" },
     { id: "google/veo-3.1", name: "Veo 3.1 (via OpenRouter)", params: ["duration","aspect_ratio","resolution"], kind: "video" },
@@ -49,7 +49,7 @@ export default {
     { id: "bytedance/seedance-2.0", name: "Seedance 2.0 (via OpenRouter)", params: ["duration","aspect_ratio","resolution"], kind: "video" },
     { id: "typesafe/jev-1.13", name: "Jev 1.13", kind: "systemone" },
   ],
-  serviceKinds: ["llm","embedding","tts","imageToText","video","systemone"],
+  serviceKinds: ["llm","embedding","tts","image","imageToText","video","systemone"],
   // System One decision API (TypeSafe-compatible): https://openrouter.ai/docs/guides/community/typesafe-sdk
   systemoneConfig: {
     baseUrl: "https://openrouter.ai/api/v1/systemone",
