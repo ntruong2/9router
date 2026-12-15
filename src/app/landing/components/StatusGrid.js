@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 
 // Client tools shown as a plain "works with" strip — no dashed connector lines.
@@ -23,7 +23,6 @@ const PROVIDER_ICONS = {
 
 const POLL_MS = 3000;
 const FE_ACTIVE_TIMEOUT_MS = 60000;
-const FE_ACTIVE_TICK_MS = 1000;
 
 const STATE_COLOR = { active: "#00d4d4", last: "#f59e0b", limited: "#dc2626", idle: "#4b5563" };
 const STATE_DOT = { active: "bg-[#00d4d4]", last: "bg-amber-500", limited: "bg-red-600", idle: "bg-gray-600" };
@@ -45,6 +44,10 @@ export default function StatusGrid() {
   const [rawActiveIds, setRawActiveIds] = useState([]);
   const [lastProviderId, setLastProviderId] = useState(null);
   const [errorProviderId, setErrorProviderId] = useState(null);
+  // When each provider first appeared active, and the time of the last poll.
+  // Both live in state (set from the poll callback) so render stays pure.
+  const [firstSeen, setFirstSeen] = useState({});
+  const [now, setNow] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -54,7 +57,15 @@ export default function StatusGrid() {
         .then((data) => {
           if (cancelled) return;
           setProviders(Array.isArray(data.providers) ? data.providers : []);
-          setRawActiveIds(Array.isArray(data.activeProviderIds) ? data.activeProviderIds : []);
+          const ids = Array.isArray(data.activeProviderIds) ? data.activeProviderIds : [];
+          const polledAt = Date.now();
+          setFirstSeen((prev) => {
+            const next = {};
+            for (const p of ids) next[p] = prev[p] || polledAt;
+            return next;
+          });
+          setNow(polledAt);
+          setRawActiveIds(ids);
           setLastProviderId(data.lastProviderId || null);
           setErrorProviderId(data.errorProviderId || null);
         })
@@ -74,39 +85,14 @@ export default function StatusGrid() {
 
   // A provider only counts as "active" for up to FE_ACTIVE_TIMEOUT_MS, in case
   // the backend signal gets stuck on (mirrors the dashboard's own topology).
-  const firstSeenRef = useRef({});
-  const [tick, setTick] = useState(0);
-  const rawActiveKey = rawActiveIds.join(",");
-
-  useEffect(() => {
-    const seen = firstSeenRef.current;
-    const now = Date.now();
-    for (const p of rawActiveIds) {
-      if (!seen[p]) seen[p] = now;
-    }
-    for (const p of Object.keys(seen)) {
-      if (!rawActiveIds.includes(p)) delete seen[p];
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawActiveKey]);
-
-  useEffect(() => {
-    if (rawActiveIds.length === 0) return;
-    const id = setInterval(() => setTick((t) => t + 1), FE_ACTIVE_TICK_MS);
-    return () => clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawActiveKey]);
-
   const activeSet = useMemo(() => {
-    const now = Date.now();
     const filtered = new Set();
     for (const p of rawActiveIds) {
-      const ts = firstSeenRef.current[p];
+      const ts = firstSeen[p];
       if (!ts || now - ts < FE_ACTIVE_TIMEOUT_MS) filtered.add(p);
     }
     return filtered;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawActiveKey, tick]);
+  }, [rawActiveIds, firstSeen, now]);
 
   function stateFor(provider) {
     const id = provider?.id?.toLowerCase();

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { LOCALE_COOKIE, normalizeLocale } from "@/i18n/config";
 import { reloadTranslations } from "@/i18n/runtime";
 
@@ -12,16 +12,20 @@ function getLocaleFromCookie() {
   return normalizeLocale(value);
 }
 
+function subscribeNoop() {
+  return () => {};
+}
+
 // Minimal two-way EN/VI switch for the landing page — the full 30+ language
 // picker lives in the dashboard; visitors here only need the two used in this
 // house's copy.
 export default function LandingLanguageToggle() {
-  const [locale, setLocale] = useState("en");
+  // Read the cookie on the client without a mount effect; the server render
+  // (and hydration) uses "en", then the client value takes over.
+  const cookieLocale = useSyncExternalStore(subscribeNoop, getLocaleFromCookie, () => "en");
+  const [chosenLocale, setLocale] = useState(null);
+  const locale = chosenLocale ?? cookieLocale;
   const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    setLocale(getLocaleFromCookie());
-  }, []);
 
   const setLang = async (next) => {
     if (next === locale || pending) return;

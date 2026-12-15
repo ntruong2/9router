@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { Space_Grotesk, IBM_Plex_Mono } from "next/font/google";
+import Link from "next/link";
 import NetworkBackground from "../landing/components/NetworkBackground";
 
 const spaceGrotesk = Space_Grotesk({
@@ -197,7 +198,7 @@ export default function LoginPage() {
       </div>
 
       <div className="relative z-10 w-full max-w-md">
-        <a
+        <Link
           href="/"
           className="flex items-center justify-center gap-3 mb-8 group"
           data-i18n-skip="true"
@@ -208,7 +209,7 @@ export default function LoginPage() {
           <span className="text-xl font-bold tracking-tight group-hover:text-[#00d4d4] transition-colors">
             AI.Mangso
           </span>
-        </a>
+        </Link>
 
         <div className="text-center mb-8">
           <p className="text-gray-400">
