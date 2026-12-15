@@ -62,4 +62,9 @@ describe("antigravity adapter", () => {
       .rejects.toMatchObject({ status: 400 });
     expect(executor.execute).not.toHaveBeenCalled();
   });
+
+  it("sends gemini-nano-banana-3 as-is instead of falling back to gemini-3.1-flash-image", async () => {
+    await antigravity.executeViaExecutor("gemini-nano-banana-3", { prompt: "p" }, {}, null);
+    expect(executor.execute.mock.calls[0][0].model).toBe("gemini-nano-banana-3");
+  });
 });

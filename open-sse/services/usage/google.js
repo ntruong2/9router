@@ -209,6 +209,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
         'claude-opus-4-6-thinking',
         'gpt-oss-120b-medium',
         // Image generation models
+        'gemini-nano-banana-3',
         'gemini-3.1-flash-image',
       ];
 

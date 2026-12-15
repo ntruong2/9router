@@ -55,7 +55,7 @@ export default {
     if (!executor) throw new Error("Antigravity executor not found");
 
     // Ensure we use an image model for image generation
-    const isImageModel = (m) => /image|imagen|image-generation/i.test(m || "");
+    const isImageModel = (m) => /image|imagen|image-generation|nano-banana/i.test(m || "");
     const targetModel = isImageModel(model) ? model : "gemini-3.1-flash-image";
 
     // Aspect ratio: explicit body.aspect_ratio wins, then body.size. Passed as imageConfig rather

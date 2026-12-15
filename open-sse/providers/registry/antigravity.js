@@ -95,6 +95,7 @@ export default {
     { id: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)" },
     { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
     // Image generation models
+    { id: "gemini-nano-banana-3", name: "Nano Banana 3", kind: "image", imageGen: true, capabilities: ["textToImage", "edit", "multiImage"] },
     { id: "gemini-3.1-flash-image", name: "Gemini 3.1 Flash (Image)", kind: "image", imageGen: true, capabilities: ["textToImage"] },
   ],
   oauth: {
