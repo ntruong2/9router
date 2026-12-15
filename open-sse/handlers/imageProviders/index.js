@@ -67,7 +67,10 @@ const IMAGE_INPUT = {
 };
 const MASK_PROVIDERS = new Set(["cloudflare-ai"]);
 
-export function getImageInputSupport(provider) {
+// An adapter can decide per model (e.g. OpenRouter: only its Gemini chat-image models take input images).
+export function getImageInputSupport(provider, model) {
+  const perModel = ADAPTERS[provider]?.imageInputSupport;
+  if (typeof perModel === "function") return perModel(model) || null;
   return IMAGE_INPUT[provider] || null;
 }
 

@@ -287,7 +287,7 @@ function sseFromResponse(responsePromise) {
 // Map normalized edit input (body.images, body.mask) onto the fields the provider's
 // adapter reads. Providers that would silently ignore the input image are rejected.
 function buildEditBody(body, provider, model) {
-  const support = getImageInputSupport(provider);
+  const support = getImageInputSupport(provider, model);
   const label = `${provider}/${model}`;
   if (!support) return { error: `Model ${label} does not support image edits` };
   const { images = [], ...rest } = body;

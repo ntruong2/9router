@@ -71,6 +71,7 @@ export default {
     // Gemini image models (Nano Banana) only return images via chat completions.
     chatBaseUrl: "https://openrouter.ai/api/v1/chat/completions",
     chatImageModelPrefixes: ["google/gemini-"],
+    chatMaxInputImages: 10,
     headers: {"HTTP-Referer":"https://endpoint-proxy.local","X-Title":"Endpoint Proxy"},
   },
   // Async video jobs (POST /videos → { id, status }, GET /videos/{id} polls).

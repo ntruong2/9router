@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { getImageAdapter } from "../../open-sse/handlers/imageProviders/index.js";
+import { getImageAdapter, getImageInputSupport } from "../../open-sse/handlers/imageProviders/index.js";
 import { isOpenRouterChatImageModel } from "../../open-sse/handlers/imageProviders/openrouter.js";
 import { getModelsByProviderId } from "../../open-sse/config/providerModels.js";
 
@@ -48,5 +48,37 @@ describe("OpenRouter Nano Banana (chat-completions images)", () => {
     const o = getModelsByProviderId("openrouter").find((m) => m.id === "google/gemini-nano-banana-3");
     expect(g?.kind).toBe("image");
     expect(o?.kind).toBe("image");
+  });
+
+  it("accepts edit input images only for the chat image models", () => {
+    expect(getImageInputSupport("openrouter", "google/gemini-nano-banana-3")).toBe("multi");
+    expect(getImageInputSupport("openrouter", "openai/gpt-image-1")).toBe(null);
+    expect(getImageInputSupport("codex", "gpt-image-2")).toBe("multi");
+  });
+
+  it("sends reference images before the prompt as image_url parts", async () => {
+    const raw = "A".repeat(120);
+    const body = await adapter.buildBody("google/gemini-nano-banana-3", {
+      prompt: "make it red",
+      images: ["data:image/jpeg;base64,QUJD", raw, { image_url: { url: "data:image/webp;base64,WFla" } }],
+    });
+    expect(body.messages[0].content).toEqual([
+      { type: "image_url", image_url: { url: "data:image/jpeg;base64,QUJD" } },
+      { type: "image_url", image_url: { url: `data:image/png;base64,${raw}` } },
+      { type: "image_url", image_url: { url: "data:image/webp;base64,WFla" } },
+      { type: "text", text: "make it red" },
+    ]);
+  });
+
+  it("caps reference images at chatMaxInputImages", async () => {
+    const images = Array.from({ length: 14 }, () => "data:image/png;base64,QUJD");
+    const body = await adapter.buildBody("google/gemini-nano-banana-3", { prompt: "p", images });
+    expect(body.messages[0].content.filter((p) => p.type === "image_url")).toHaveLength(10);
+  });
+
+  it("rejects a private-network reference URL instead of fetching it", async () => {
+    await expect(
+      adapter.buildBody("google/gemini-nano-banana-3", { prompt: "p", image: "http://127.0.0.1:20127/api/version" })
+    ).rejects.toThrow(/rejected/);
   });
 });
