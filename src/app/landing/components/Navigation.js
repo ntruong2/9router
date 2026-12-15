@@ -48,7 +48,7 @@ export default function Navigation() {
 
       {/* Mobile menu dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-[#123433] bg-[#050505]/95 backdrop-blur-md">
+        <div id="landing-mobile-menu" className="md:hidden border-t border-[#123433] bg-[#050505]/95 backdrop-blur-md">
           <div className="flex flex-col gap-4 p-6">
             <a className="text-gray-300 hover:text-white text-sm font-medium transition-colors" href="#how-it-works" onClick={() => setMobileMenuOpen(false)}>How it Works</a>
             <LandingLanguageToggle />
