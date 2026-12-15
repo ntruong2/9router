@@ -4,7 +4,7 @@ import { backfillCodexEmails } from "@/lib/oauth/providers";
 import { USAGE_APIKEY_PROVIDERS, USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
-import { getQuotaRemainingPercentage } from "@/shared/services/smartQuota.js";
+import { getSnapshotRemainingPercentage } from "@/shared/services/smartQuota.js";
 
 const SAFE_FIELDS = [
   "id", "provider", "authType", "name", "email", "displayName",
@@ -107,10 +107,7 @@ export async function GET(request) {
 
     const quotaFilteredConnections = accountFilteredConnections.filter((conn) => {
       if (quotaStatus === "all") return true;
-      const ratios = (conn.smartQuotaSnapshot?.quotas || [])
-        .map(getQuotaRemainingPercentage)
-        .filter((value) => Number.isFinite(value));
-      const remaining = ratios.length ? Math.min(...ratios) : null;
+      const remaining = getSnapshotRemainingPercentage(conn.smartQuotaSnapshot);
       if (quotaStatus === "quota-available") return remaining !== null && remaining > 0;
       if (quotaStatus === "quota-exhausted") return remaining === 0;
       return true;

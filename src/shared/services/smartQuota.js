@@ -47,6 +47,24 @@ export function normalizeQuotaRows(quotas = []) {
   });
 }
 
+// Lowest remaining % in a stored snapshot, for list filters. null (unknown) when the
+// snapshot is older than SMART_QUOTA_FILTER_MAX_AGE_MS or a window it describes has
+// already reset: an account whose usage API stopped answering would otherwise keep
+// matching "Quota available" forever on numbers from weeks ago.
+export const SMART_QUOTA_FILTER_MAX_AGE_MS = 24 * HOUR_MS;
+export function getSnapshotRemainingPercentage(snapshot, now = Date.now()) {
+  const fetchedAt = Date.parse(snapshot?.fetchedAt);
+  if (!Number.isFinite(fetchedAt) || fetchedAt > now || now - fetchedAt > SMART_QUOTA_FILTER_MAX_AGE_MS) return null;
+  const quotas = Array.isArray(snapshot.quotas) ? snapshot.quotas : [];
+  const windowRolledOver = quotas.some((q) => {
+    const reset = Date.parse(q?.resetAt);
+    return Number.isFinite(reset) && reset <= now;
+  });
+  if (windowRolledOver) return null;
+  const ratios = quotas.map(getQuotaRemainingPercentage).filter((value) => Number.isFinite(value));
+  return ratios.length ? Math.min(...ratios) : null;
+}
+
 export function buildQuotaSnapshot(quotas, fetchedAt) {
   const rows = normalizeQuotaRows(quotas);
   return rows.length > 0 ? { fetchedAt, quotas: rows } : null;
