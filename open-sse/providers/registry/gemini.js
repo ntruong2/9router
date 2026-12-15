@@ -53,6 +53,8 @@ export default {
     { id: "gemini-embedding-001", name: "Gemini Embedding 001", kind: "embedding" },
     { id: "text-embedding-005", name: "Text Embedding 005", kind: "embedding" },
     { id: "text-embedding-004", name: "Text Embedding 004 (Legacy)", kind: "embedding" },
+    { id: "gemini-nano-banana-3", name: "Nano Banana 3", params: [], kind: "image" },
+    { id: "gemini-nano-banana-2.1", name: "Nano Banana 2.1", params: [], kind: "image" },
     { id: "gemini-3.1-flash-image-preview", name: "Gemini 3.1 Flash Image (Nano Banana 2)", params: [], kind: "image" },
     { id: "gemini-3-pro-image-preview", name: "Gemini 3 Pro Image (Nano Banana Pro)", params: [], kind: "image" },
     { id: "gemini-2.5-flash-image", name: "Gemini 2.5 Flash Image (Nano Banana)", params: [], kind: "image" },

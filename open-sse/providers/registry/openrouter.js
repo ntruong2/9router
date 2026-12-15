@@ -40,6 +40,8 @@ export default {
     { id: "openai/tts-1", name: "TTS-1", kind: "tts" },
     { id: "openai/dall-e-3", name: "DALL-E 3 (via OpenRouter)", params: ["size","quality","style","response_format"], kind: "image" },
     { id: "openai/gpt-image-1", name: "GPT Image 1 (via OpenRouter)", params: ["n","size","quality","response_format"], kind: "image" },
+    { id: "google/gemini-nano-banana-3", name: "Nano Banana 3 (via OpenRouter)", params: ["size"], kind: "image" },
+    { id: "google/gemini-nano-banana-2.1", name: "Nano Banana 2.1 (via OpenRouter)", params: ["size"], kind: "image" },
     { id: "google/imagen-3.0-generate-002", name: "Imagen 3 (via OpenRouter)", params: ["n","size"], kind: "image" },
     { id: "black-forest-labs/FLUX.1-schnell", name: "FLUX.1 Schnell (via OpenRouter)", params: ["n","size"], kind: "image" },
     { id: "google/veo-3.1", name: "Veo 3.1 (via OpenRouter)", params: ["duration","aspect_ratio","resolution"], kind: "video" },
@@ -66,6 +68,9 @@ export default {
   },
   imageConfig: {
     baseUrl: "https://openrouter.ai/api/v1/images/generations",
+    // Gemini image models (Nano Banana) only return images via chat completions.
+    chatBaseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    chatImageModelPrefixes: ["google/gemini-"],
     headers: {"HTTP-Referer":"https://endpoint-proxy.local","X-Title":"Endpoint Proxy"},
   },
   // Async video jobs (POST /videos → { id, status }, GET /videos/{id} polls).
