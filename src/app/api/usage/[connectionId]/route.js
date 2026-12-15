@@ -11,6 +11,7 @@ import { isLeaseConnection } from "open-sse/services/minimaxCodeLease.js";
 import { buildQuotaSnapshot, SMART_QUOTA_FETCHED_AT_HEADER } from "@/shared/services/smartQuota.js";
 import { parseQuotaData } from "@/app/(dashboard)/dashboard/usage/components/ProviderLimits/utils.js";
 import { releaseRateLimitFromUsage } from "@/sse/services/auth.js";
+import { applyAntigravityImageQuotaOverlay } from "@/lib/usage/antigravityImageQuota.js";
 
 // Detect auth-expired messages returned by usage providers instead of throwing
 const AUTH_EXPIRED_PATTERNS = ["expired", "authentication", "unauthorized", "401", "re-authorize"];
@@ -238,6 +239,12 @@ async function fetchConnectionQuota(connection, force) {
     } catch (error) {
       console.warn(`[Usage] ${connection.provider}: failed to release 429 lock: ${error.message}`);
     }
+  }
+
+  if (connection.provider === "antigravity" && usage?.quotas && !usage.message) {
+    await applyAntigravityImageQuotaOverlay(connection, usage).catch((error) => {
+      console.warn("[Usage] antigravity image quota overlay failed:", error.message);
+    });
   }
 
   const smartQuotaSnapshot = usage?.quotas && !usage.message

@@ -257,7 +257,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
       // until a future reset time, update the 5h session row (not the weekly row).
       const entries = Object.entries(quotas);
       const argonModels = entries.filter(([k]) => k.startsWith("gemini-") && k.includes("argon"));
-      const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image") && !k.includes("argon"));
+      const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image") && !k.includes("nano-banana") && !k.includes("argon"));
       const claudeModels = entries.filter(([k]) => k.startsWith("claude-"));
 
       // Skip when the family's weekly limit is spent: that already explains the

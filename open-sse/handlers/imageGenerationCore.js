@@ -27,6 +27,18 @@ function serializeRequestBody(requestBody) {
  * @param {function} [options.onUsage] - Receives exact provider-reported usage when available
  * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string }>}
  */
+// Adapters without a streaming usage hook can still report the provider's token
+// usage from the final JSON (adapter.extractUsage → { prompt_tokens, completion_tokens }).
+async function reportAdapterUsage(adapter, responseBody, onUsage) {
+  if (!onUsage || typeof adapter.extractUsage !== "function") return;
+  try {
+    const usage = adapter.extractUsage(responseBody);
+    if (usage) await onUsage(usage);
+  } catch {
+    // usage is best-effort; never fail the image request over it
+  }
+}
+
 export async function handleImageGenerationCore({
   body,
   modelInfo,
@@ -88,6 +100,7 @@ export async function handleImageGenerationCore({
           try {
             const responseBody = await promise;
             if (onRequestSuccess) await onRequestSuccess();
+            await reportAdapterUsage(adapter, responseBody, onUsage);
             const normalized = adapter.normalize(responseBody, body.prompt);
             const finalBody = (normalized.created && Array.isArray(normalized.data)) ? normalized : responseBody;
             send("done", finalBody);
@@ -116,6 +129,7 @@ export async function handleImageGenerationCore({
     try {
       const responseBody = await execPromise;
       if (onRequestSuccess) await onRequestSuccess();
+      await reportAdapterUsage(adapter, responseBody, onUsage);
       const normalized = adapter.normalize(responseBody, body.prompt);
       const finalBody = (normalized.created && Array.isArray(normalized.data)) ? normalized : responseBody;
 
@@ -352,6 +366,7 @@ export async function handleImageGenerationCore({
   }
 
   if (onRequestSuccess) await onRequestSuccess();
+  if (!adapter.parseResponse) await reportAdapterUsage(adapter, parsed, onUsage);
 
   // Normalize → OpenAI-compatible shape
   const normalized = adapter.normalize(parsed, body.prompt);

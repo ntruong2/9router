@@ -122,6 +122,14 @@ Negative prompt: ${body.negative_prompt}`
     return result.response.json();
   },
 
+  extractUsage: (responseBody) => {
+    const meta = responseBody?.usageMetadata || responseBody?.response?.usageMetadata;
+    if (!meta) return null;
+    const prompt = Number(meta.promptTokenCount) || 0;
+    const completion = (Number(meta.candidatesTokenCount) || 0) + (Number(meta.thoughtsTokenCount) || 0);
+    return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+  },
+
   normalize: (responseBody, prompt) => {
     const candidates = responseBody.candidates || responseBody.response?.candidates || [];
     const parts = candidates[0]?.content?.parts || [];

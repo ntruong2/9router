@@ -74,6 +74,13 @@ export default {
       stream: false,
     };
   },
+  extractUsage: (responseBody) => {
+    const u = responseBody?.usage;
+    if (!u || !Array.isArray(responseBody?.choices)) return null;
+    const prompt = Number(u.prompt_tokens) || 0;
+    const completion = Number(u.completion_tokens) || 0;
+    return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+  },
   normalize: (responseBody, prompt) => {
     if (!Array.isArray(responseBody?.choices)) return base.normalize(responseBody, prompt);
     const images = responseBody.choices

@@ -427,11 +427,13 @@ export function parseQuotaData(provider, data) {
           const groupKeys = entries.filter(([k]) => k.startsWith("group:")).map(([k]) => k);
           const summaryKeys = new Set([...weeklyKeys, ...sessionKeys, ...groupKeys]);
           const argonModels = entries.filter(([k]) => k.startsWith("gemini-") && k.includes("argon"));
-          const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !k.includes("image") && !k.includes("argon"));
+          // Image models: "*image*" plus Nano Banana ids, which carry no "image" in the name.
+          const isImageKey = (k) => k.includes("image") || k.includes("nano-banana");
+          const geminiModels = entries.filter(([k]) => k.startsWith("gemini-") && !isImageKey(k) && !k.includes("argon"));
           const claudeModels = entries.filter(([k]) => k.startsWith("claude-"));
-          const imageModels = entries.filter(([k]) => k.includes("image"));
+          const imageModels = entries.filter(([k]) => isImageKey(k) && !summaryKeys.has(k));
           const summaryModels = entries.filter(([k]) => summaryKeys.has(k));
-          const otherModels = entries.filter(([k]) => !k.startsWith("gemini-") && !k.startsWith("claude-") && !k.includes("image") && !summaryKeys.has(k));
+          const otherModels = entries.filter(([k]) => !k.startsWith("gemini-") && !k.startsWith("claude-") && !isImageKey(k) && !summaryKeys.has(k));
 
           // Summary keys from retrieveUserQuotaSummary
           const hasGeminiWeekly = Boolean(data.quotas.gemini_weekly);

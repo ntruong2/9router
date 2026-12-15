@@ -345,6 +345,17 @@ export async function saveRequestUsage(entry) {
   }
 }
 
+// Successful requests for one connection + model since an ISO time (per-window quota counts).
+export async function countConnectionRequestsSince({ provider, connectionId, model, since }) {
+  if (!provider || !connectionId || !model || !since) return 0;
+  const db = await getAdapter();
+  const row = db.get(
+    `SELECT COUNT(*) AS n FROM usageHistory WHERE timestamp >= ? AND provider = ? AND connectionId = ? AND model = ? AND status IN ('ok', 'success')`,
+    [new Date(since).toISOString(), provider, connectionId, model]
+  );
+  return Number(row?.n) || 0;
+}
+
 export async function getUsageHistory(filter = {}) {
   const db = await getAdapter();
   const conds = [];
