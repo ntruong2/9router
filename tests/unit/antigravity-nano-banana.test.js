@@ -18,7 +18,16 @@ describe("Antigravity Nano Banana 3", () => {
     expect(out.requestType).toBe("image_gen");
     expect(out.model).toBe("gemini-nano-banana-3");
     expect(out.request.generationConfig.imageConfig.aspectRatio).toBe("16:9");
+    // Upstream 400s with "max_output_tokens is not supported for this model".
+    expect(out.request.generationConfig).not.toHaveProperty("maxOutputTokens");
     expect(out.request.contents[0].parts).toHaveLength(2);
     expect(ex.buildUrl("gemini-nano-banana-3", true)).not.toMatch(/streamGenerateContent/);
+  });
+
+  it("keeps maxOutputTokens for gemini-3.1-flash-image", () => {
+    const out = new AntigravityExecutor().transformRequest("gemini-3.1-flash-image", {
+      contents: [{ role: "user", parts: [{ text: "p" }] }],
+    }, false, { projectId: "p-1", email: "a@b.c" });
+    expect(out.request.generationConfig.maxOutputTokens).toBe(8192);
   });
 });

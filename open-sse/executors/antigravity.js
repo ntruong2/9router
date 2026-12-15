@@ -155,6 +155,10 @@ const IMAGE_MODEL_PATTERNS = [
   /nano-banana/i,
 ];
 
+// Image models that reject generationConfig.maxOutputTokens with 400
+// "max_output_tokens is not supported for this model" (Nano Banana 3).
+const IMAGE_MODELS_WITHOUT_MAX_OUTPUT = [/nano-banana/i];
+
 // Detect if a model is an image generation model
 function isImageModel(model) {
   if (!model) return false;
@@ -533,15 +537,17 @@ export class AntigravityExecutor extends BaseExecutor {
 
       this._lastSessionId = sessionId;
       const identity = buildIdeIdentity({ body, request: { contents, sessionId }, credentials, model: cleanModel, requestType: "image_gen" });
+      const generationConfig = stripGemini4SamplingParams({
+        temperature: 1.0,
+        topP: 0.95,
+        topK: 40,
+        maxOutputTokens: 8192,
+        imageConfig,
+      }, cleanModel);
+      if (IMAGE_MODELS_WITHOUT_MAX_OUTPUT.some((p) => p.test(cleanModel))) delete generationConfig.maxOutputTokens;
       const request = {
         contents,
-        generationConfig: stripGemini4SamplingParams({
-          temperature: 1.0,
-          topP: 0.95,
-          topK: 40,
-          maxOutputTokens: 8192,
-          imageConfig,
-        }, cleanModel),
+        generationConfig,
         sessionId,
         labels: identity.labels,
         // No tools, no systemInstruction, no safetySettings for image gen
