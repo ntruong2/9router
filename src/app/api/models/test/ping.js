@@ -1,4 +1,4 @@
-import { getApiKeys } from "@/lib/localDb";
+import { getApiKeys, getCustomModels } from "@/lib/localDb";
 import { isRestrictedKeyModelAllowed } from "@/sse/services/keyAccess.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { getModelMeta } from "open-sse/config/providerModels.js";
@@ -67,11 +67,50 @@ async function getInternalHeaders(model) {
   return headers;
 }
 
+// Kinds whose only real check is a paid generation (a video job, a speech clip).
+// The test button reports them as untested instead of sending them to chat.
+const UNPINGABLE_KINDS = new Set(["video", "tts"]);
+
+function splitModel(model) {
+  const slashIdx = typeof model === "string" ? model.indexOf("/") : -1;
+  if (slashIdx <= 0) return { rawProvider: "", modelId: model || "" };
+  return { rawProvider: model.slice(0, slashIdx), modelId: model.slice(slashIdx + 1) };
+}
+
+// Callers that know the model's kind send it; the provider page does not, so
+// look it up in the registry, then in the user's custom models. Defaults to llm.
+export async function inferModelKind(model) {
+  const { rawProvider, modelId } = splitModel(model);
+  if (!rawProvider) return "llm";
+  const provider = resolveProviderId(rawProvider) || rawProvider;
+  const meta = getModelMeta(provider, modelId) || getModelMeta(rawProvider, modelId);
+  const metaKind = meta?.kind || meta?.type;
+  if (metaKind) return metaKind;
+  try {
+    const custom = (await getCustomModels()).filter((m) =>
+      m?.id === modelId && (m.providerAlias === rawProvider || m.providerAlias === provider ||
+        resolveProviderId(m.providerAlias) === provider));
+    const typed = custom.find((m) => m.type && m.type !== "llm");
+    if (typed) return typed.type;
+  } catch {}
+  return "llm";
+}
+
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
   // Chat strips the context marker before enforcing key access.
   const accessModel = kind === "llm" ? stripModelContextMarker(model).model : model;
   const headers = await getInternalHeaders(accessModel);
   const start = Date.now();
+
+  if (UNPINGABLE_KINDS.has(kind)) {
+    return {
+      ok: false,
+      latencyMs: 0,
+      status: null,
+      untested: true,
+      error: `Not tested: a ${kind} model can only be checked by generating ${kind === "video" ? "a video" : "audio"}, which costs credits. Try it from Media Providers instead.`,
+    };
+  }
 
   if (kind === "embedding") {
     const res = await fetch(`${baseUrl}/api/v1/embeddings`, {
