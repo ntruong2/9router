@@ -39,3 +39,10 @@ it('can retry a skipped email after reload', () => {
   expect(skipped.rows[0].status).toBe('skipped');
   expect(transition(restoreQueue(JSON.stringify(skipped.rows)), { type: 'retry', email: 'a@example.org' })).toEqual(initial);
 });
+
+it('restarts a failed OAuth attempt without accepting its late success', () => {
+  const retry = transition(active, { type: 'restart', id: 1, nextId: 2 });
+  expect(retry.attempt).toBe(2);
+  expect(transition(retry, { type: 'result', id: 1, email: 'a@example.org' })).toBe(retry);
+  expect(transition(retry, { type: 'result', id: 2, email: 'a@example.org' }).rows[0].status).toBe('connected');
+});

@@ -33,6 +33,7 @@ export function transition(queue, event) {
   const update = status => paused(rows.map(row => row === current ? { ...row, status } : row));
   if (attempt !== null) {
     if (event.id !== attempt) return queue;
+    if (event.type === 'restart') return { ...queue, attempt: event.nextId };
     if (event.type === 'pause') return paused(rows);
     if (event.type !== 'result') return queue;
     return event.email?.trim().toLowerCase() === current.email

@@ -132,6 +132,7 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
     return (
       <OAuthModal key={attempt} isOpen={isOpen} provider="codex" providerInfo={{ name: "Codex" }}
         queueEmail={current.email} onCodexResult={onCodexResult}
+        onCodexRetry={() => dispatch({ type: "restart", id: attempt, nextId: ++nextId.current })}
         onClose={() => dispatch({ type: "pause", id: attempt })} />
     );
   }

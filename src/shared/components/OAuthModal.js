@@ -36,7 +36,7 @@ const PASTE_TOKEN_PROVIDERS = {
  * - Localhost: Auto callback via popup message
  * - Remote: Manual paste callback URL
  */
-export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId, onCodexResult, queueEmail }) {
+export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId, onCodexResult, onCodexRetry, queueEmail }) {
   const queued = provider === "codex" && !!onCodexResult;
   const [step, setStep] = useState("waiting"); // waiting | input | success | error
   const [authData, setAuthData] = useState(null);
@@ -726,6 +726,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
   // Handle manual URL input
   const handleManualSubmit = async () => {
+    if (queued) {
+      if (callbackProcessedRef.current) return;
+      callbackProcessedRef.current = true;
+    }
     try {
       setError(null);
 
@@ -1111,7 +1115,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
             <h3 className="text-lg font-semibold mb-2">Connection Failed</h3>
             <p className="text-sm text-red-600 mb-4">{error}</p>
             <div className="flex gap-2">
-              <Button onClick={startOAuthFlow} variant="secondary" fullWidth>
+              <Button onClick={queued ? onCodexRetry : startOAuthFlow} variant="secondary" fullWidth>
                 Try Again
               </Button>
               <Button onClick={handleClose} variant="ghost" fullWidth>
@@ -1131,6 +1135,7 @@ OAuthModal.propTypes = {
   providerInfo: PropTypes.shape({ name: PropTypes.string }),
   onSuccess: PropTypes.func,
   onCodexResult: PropTypes.func,
+  onCodexRetry: PropTypes.func,
   queueEmail: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   /** Extra metadata passed to /authorize and /exchange (e.g. gitlab clientId/baseUrl) */
