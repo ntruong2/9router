@@ -15,6 +15,19 @@ export function getProviderModels(aliasOrId) {
   return PROVIDER_MODELS[aliasOrId] || [];
 }
 
+// Resolve the registered Fast alias before the generic thinking suffix parser.
+function fastAlias(aliasOrId, modelId) {
+  if ((aliasOrId !== "cx" && aliasOrId !== "codex") || typeof modelId !== "string") return null;
+  const match = modelId.match(/^([^()]+)\(fast(?:-(low|medium|high|xhigh|max|none|minimal))?\)(?:\(([^()]+)\))?$/);
+  if (!match || (match[2] && match[3])) return null;
+  const entry = PROVIDER_MODELS.cx.find(m => m.id === `${match[1]}(fast)` && m.serviceTier);
+  return entry ? { entry, effort: match[2] || match[3] } : null;
+}
+
+export function getModelServiceTier(aliasOrId, modelId) {
+  return fastAlias(aliasOrId, modelId)?.entry.serviceTier;
+}
+
 export function getDefaultModel(aliasOrId) {
   const models = PROVIDER_MODELS[aliasOrId];
   return models?.[0]?.id || null;
@@ -29,6 +42,8 @@ const DOT_VERSION_PROVIDERS = new Set(["kr", "kiro"]);
 // ("claude-sonnet-4-5" ~= "claude-sonnet-4.5"). Other providers use exact match only.
 function findModel(models, modelId, aliasOrId) {
   if (!models) return undefined;
+  const fast = fastAlias(aliasOrId, modelId);
+  if (fast) return fast.entry;
   const baseModelId = typeof modelId === "string"
     ? modelId.replace(/\([^()]+\)\s*$/, "").trim()
     : modelId;
@@ -127,6 +142,8 @@ function findTierEntry(models, baseId, level, aliasOrId) {
 }
 
 export function getModelUpstreamId(aliasOrId, modelId, clientBody = null) {
+  const fast = fastAlias(aliasOrId, modelId);
+  if (fast) return fast.entry.upstreamModelId + (fast.effort ? `(${fast.effort})` : "");
   // Split off thinking suffix "(level)" so lookup hits the base id; re-append it to
   // the result so downstream applyThinking still sees the suffix (body.model is stripped separately).
   const sufMatch = typeof modelId === "string" ? modelId.match(/\([^()]+\)\s*$/) : null;

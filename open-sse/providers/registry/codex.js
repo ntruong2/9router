@@ -1,4 +1,13 @@
-import { withCodexReviewModels } from "../models/helpers.js";
+function withFastModels(models) {
+  const fast = models.filter(model => !model.kind && !model.quotaFamily).map(model => ({
+    ...model,
+    id: `${model.id}(fast)`,
+    name: `${model.name} Fast`,
+    upstreamModelId: model.upstreamModelId || model.id,
+    serviceTier: "priority",
+  }));
+  return [...models, ...fast];
+}
 
 // Codex CLI version seen by OpenAI's backend — single source for the Version /
 // User-Agent identity headers. Bump when the installed codex CLI is upgraded.
@@ -52,7 +61,7 @@ export default {
       resetCreditsConsumeUrl: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume",
     },
   },
-  models: [
+  models: withFastModels([
     // GPT 6.3 needs a Codex client identity >= 0.177.4 (the catalog omits it below that).
     { id: "gpt-6.3-astra", name: "GPT 6.3 Astra", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },
     { id: "gpt-6.3-astra[1m]", name: "GPT 6.3 Astra (extended context)", upstreamModelId: "gpt-6.3-astra", responsesLite: true, thinkingLevels: GPT_6_LITE_THINKING_LEVELS },
@@ -98,7 +107,7 @@ export default {
     { id: "transcribe", name: "Codex Transcription", kind: "stt", params: ["response_format"], responseFormats: ["json", "text"] },
     // gpt-5.5-image / gpt-5.4-image / gpt-5.3-image removed alongside base models.
     // gpt-5.6-{sol,terra,luna}-image removed: superseded by gpt-6-sol-image.
-  ],
+  ]),
   serviceKinds: ["llm","image","stt"],
   imageConfig: { baseUrl: "https://chatgpt.com/backend-api/codex/images/generations" },
   sttConfig: {
