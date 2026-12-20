@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
+import './toolbar.css';
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
 import { useDialogBehavior } from "@/shared/components/Modal";
@@ -175,8 +176,8 @@ function RefreshCountdown() {
   }, []);
 
   return (
-    <span className="text-[10px] text-text-muted tabular-nums">
-      ({countdown}s)
+    <span className="qt-count">
+      {countdown}s
     </span>
   );
 }
@@ -1165,13 +1166,14 @@ export default function ProviderLimits() {
   return (
     <div className="space-y-6">
       {/* Header Controls */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-end">
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="quota-toolbar" role="group" aria-label="Quota controls">
+        <div className="qt-row">
+          <div className="qt-group qt-filters">
           <div className="relative">
             <button
               type="button"
               onClick={() => setProviderMenuOpen((prev) => !prev)}
-              className="flex h-9 items-center justify-between gap-1.5 rounded-full px-3 text-xs text-text-primary lg-inset transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+              className="qt-control lg-inset"
               aria-haspopup="menu"
               aria-expanded={providerMenuOpen}
               title="Filter quota providers"
@@ -1190,7 +1192,7 @@ export default function ProviderLimits() {
                     fallbackText={providerFilter.slice(0, 2).toUpperCase()}
                   />
                 )}
-                <span className="truncate hidden lg:inline">
+                <span className="truncate">
                   {selectedProviderLabel}
                 </span>
               </span>
@@ -1266,8 +1268,8 @@ export default function ProviderLimits() {
               </>
             )}
           </div>
-          <div className="relative">
-            <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" style={{ fontSize: "16px" }}>
+          <div className="qt-field">
+            <span aria-hidden="true" className="material-symbols-outlined">
               account_circle
             </span>
             <select
@@ -1279,7 +1281,7 @@ export default function ProviderLimits() {
                 }
                 setAccountFilter(nextValue);
               }}
-              className="h-9 rounded-full pl-9 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+              className="qt-control lg-inset"
               aria-label="Filter accounts by status"
             >
               {ACCOUNT_FILTER_OPTIONS.map((option) => (
@@ -1290,24 +1292,31 @@ export default function ProviderLimits() {
             </select>
           </div>
 
+          <div className="qt-field">
+          <span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h11M3 11h8M3 17h5M17 8v12m-4-4 4 4 4-4" /></svg></span>
           <select
-            value={quotaSortMode}
-            onChange={(event) => setQuotaSortMode(event.target.value)}
-            className="h-9 rounded-full px-3 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-            aria-label="Quick sort accounts by quota remaining"
-            title="Quick sort accounts by quota remaining"
+            value={expiringFirst && quotaSortMode==='default' ? 'expiring' : quotaSortMode}
+            onChange={({target:{value}}) => {
+              setExpiringFirst(value==='expiring');
+              setQuotaSortMode(value==='expiring'?'default':value);
+            }}
+            className="qt-control lg-inset"
+            aria-label="Sort accounts"
           >
             {QUOTA_SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
+            <option value="expiring" disabled={!expiringFirst && !hasQuotaReset}>Expiring first</option>
           </select>
-
+          </div>
+          </div>
+          <div className="qt-group qt-end qt-limits">
           {providerFilter !== "all" && (
-            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="Maximum concurrent requests per account (empty = unlimited)">
+            <label className="qt-control lg-inset" title="Maximum concurrent requests per account (empty = unlimited)">
               <span className="material-symbols-outlined text-[14px]">speed</span>
-              <span className="hidden sm:inline">Requests</span>
+              <span>Requests</span>
               <input
                 type="number"
                 min="1"
@@ -1322,9 +1331,9 @@ export default function ProviderLimits() {
           )}
 
           {providerFilter !== "all" && (
-            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="Maximum concurrent image jobs per account (empty = unlimited). Extra jobs wait in a queue, then get 503.">
+            <label className="qt-control lg-inset" title="Maximum concurrent image jobs per account (empty = unlimited). Extra jobs wait in a queue, then get 503.">
               <span className="material-symbols-outlined text-[14px]">image</span>
-              <span className="hidden sm:inline">Images</span>
+              <span>Images</span>
               <input
                 type="number"
                 min="1"
@@ -1339,9 +1348,9 @@ export default function ProviderLimits() {
           )}
 
           {providerFilter !== "all" && imageMaxConcurrent[providerFilter] != null && (
-            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="How long an image job waits for a free slot before returning 503 (seconds, all providers)">
+            <label className="qt-control lg-inset" title="How long an image job waits for a free slot before returning 503 (seconds, all providers)">
               <span className="material-symbols-outlined text-[14px]">hourglass_empty</span>
-              <span className="hidden sm:inline">Wait</span>
+              <span>Wait</span>
               <input
                 type="number"
                 min="1"
@@ -1355,62 +1364,53 @@ export default function ProviderLimits() {
             </label>
           )}
 
-          <button
-            type="button"
-            onClick={() => setExpiringFirst((prev) => !prev)}
-            disabled={!expiringFirst && !hasQuotaReset}
-            aria-pressed={expiringFirst}
-            className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs transition-colors ${expiringFirst ? "border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400" : "text-text-muted lg-inset hover:text-text-primary"}`}
-            title="Sort accounts by earliest quota reset time"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
-              hourglass_top
-            </span>
-            <span className="hidden sm:inline">Expiring first</span>
-          </button>
+          </div>
+        </div>
+        <div className="qt-row">
+          <div className="qt-group qt-toggles">
 
           <button
             type="button"
             onClick={toggleSmartQuotaUse}
             aria-pressed={smartQuotaUse}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaUse ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-black/10 text-text-primary hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"}`}
+            className="qt-control lg-inset"
             title="Prefer accounts with healthier fresh quota"
           >
             <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
-            <span className="hidden sm:inline">Smart Use</span>
+            <span>Smart Use</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleSmartQuotaSetting("smartQuotaForecast", smartQuotaForecast, setSmartQuotaForecast)}
             aria-pressed={smartQuotaForecast}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaForecast ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            className="qt-control lg-inset"
             title="Estimate time until quota exhaustion"
           >
             <span className="material-symbols-outlined text-[14px]">query_stats</span>
-            <span className="hidden sm:inline">Forecast</span>
+            <span>Forecast</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleSmartQuotaSetting("smartQuotaAlerts", smartQuotaAlerts, setSmartQuotaAlerts)}
             aria-pressed={smartQuotaAlerts}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaAlerts ? "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            className="qt-control lg-inset"
             title="Show quota forecast warnings"
           >
             <span className="material-symbols-outlined text-[14px]">notifications_active</span>
-            <span className="hidden sm:inline">Alerts</span>
+            <span>Alerts</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleSmartQuotaSetting("smartQuotaBackgroundRefresh", smartQuotaBackgroundRefresh, setSmartQuotaBackgroundRefresh)}
             aria-pressed={smartQuotaBackgroundRefresh}
-            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaBackgroundRefresh ? "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            className="qt-control lg-inset"
             title="Refresh quota in the background while the dashboard is closed"
           >
             <span className="material-symbols-outlined text-[14px]">sync</span>
-            <span className="hidden sm:inline">Background</span>
+            <span>Background</span>
           </button>
 
           {providerFilter !== "all" && (
@@ -1418,7 +1418,7 @@ export default function ProviderLimits() {
               type="button"
               onClick={() => toggleSessionPin(providerFilter)}
               aria-pressed={sessionPin[providerFilter] === true}
-              className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${sessionPin[providerFilter] === true ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+              className="qt-control lg-inset"
               title={`Keep each ${providerLabel(providerFilter)} session on one account until failover`}
             >
               <span className="material-symbols-outlined text-[14px]">push_pin</span>
@@ -1426,56 +1426,28 @@ export default function ProviderLimits() {
             </button>
           )}
 
-          {providerFilter !== 'all' && <div className="flex flex-wrap gap-3 text-xs text-text-primary">
-            {Object.entries({groupSessions:'Group sessions',adaptiveConcurrency:'Adaptive limit'}).map(([key,label])=>
-              <label key={key} className="flex items-center gap-1.5" title={key==='groupSessions' ? 'Prefer a healthy account with one pinned session when starting another.' : 'Halve the limit after 3 overloads in a minute. Default: 2. Set a number to replace explicit unlimited.'}>
-                <input type="checkbox" disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]!==true)} checked={!!routingFlags[key]?.[providerFilter]} onChange={()=>toggleRoutingFlag(key,providerFilter)} />{label}
-              </label>)}
-            {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
-          </div>}
-          {/* Bulk: disable depleted */}
-          <button
-            type="button"
-            onClick={() => bulkSetActive(depletedIds, false)}
-            disabled={bulkToggling || !depletedIds.length}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-red-500 lg-inset transition-colors disabled:opacity-50"
-            title="Disable connections with depleted quota on the current page"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>block</span>
-            <span className="hidden sm:inline">Turn off Empty</span>
-          </button>
-
-          {/* Bulk: enable available */}
-          <button
-            type="button"
-            onClick={() => bulkSetActive(availableIds, true)}
-            disabled={bulkToggling || !availableIds.length}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-emerald-500 lg-inset transition-colors disabled:opacity-50"
-            title="Enable connections that still have quota on the current page"
-          >
-            <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
-              check_circle
-            </span>
-            <span className="hidden sm:inline">Turn on Available</span>
-          </button>
+          {providerFilter !== 'all' && [['groupSessions','Group','group_work'],['adaptiveConcurrency','Adaptive','tune']].map(([key,label,icon])=>
+            <button key={key} type="button" className="qt-control lg-inset" aria-label={key==='groupSessions'?'Group sessions':'Adaptive limit'}
+              title={key==='groupSessions' ? 'Group sessions on healthy accounts' : 'Adaptive limit: halve the limit after 3 overloads in a minute'}
+              disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]!==true)}
+              aria-pressed={!!routingFlags[key]?.[providerFilter]} onClick={()=>toggleRoutingFlag(key,providerFilter)}>
+              <span aria-hidden="true" className="material-symbols-outlined">{icon}</span>{label}
+            </button>)}
+          </div>
+          <div className="qt-group qt-end qt-utilities">
 
           {/* Auto-refresh toggle */}
           <button
             onClick={() => setAutoRefresh((prev) => !prev)}
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted transition-colors hover:text-text-primary lg-inset"
+            className="qt-control lg-inset" type="button" aria-pressed={autoRefresh} aria-label="Auto-refresh"
             title={autoRefresh ? "Disable auto-refresh" : "Enable auto-refresh"}
           >
             <span
-              className={`material-symbols-outlined ${
-                autoRefresh ? "text-primary" : "text-text-muted"
-              }`}
-              style={{ fontSize: "16px" }}
+              className="material-symbols-outlined" aria-hidden="true"
             >
               {autoRefresh ? "toggle_on" : "toggle_off"}
             </span>
-            <span className="hidden text-text-primary sm:inline">
-              Auto-refresh
-            </span>
+            <span>Auto</span>
             {autoRefresh && <RefreshCountdown key={lastUpdated?.getTime?.() ?? 0} />}
           </button>
 
@@ -1485,7 +1457,7 @@ export default function ProviderLimits() {
             type="button"
             onClick={() => refreshAll(true)}
             disabled={refreshingAll}
-            className="flex size-9 shrink-0 items-center justify-center rounded-full text-text-primary transition-colors hover:bg-black/5 lg-inset disabled:opacity-50 dark:hover:bg-white/5"
+            className="qt-control lg-inset qt-icon" aria-label="Refresh all"
             title="Refresh all"
           >
             <span
@@ -1495,7 +1467,24 @@ export default function ProviderLimits() {
               refresh
             </span>
           </button>
+          <details className="relative" onKeyDown={e=>{if(e.key==='Escape'){e.currentTarget.open=false;e.currentTarget.querySelector('summary').focus();}}}
+            onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open=false;}}>
+            <summary className="qt-control lg-inset qt-icon cursor-pointer list-none [&::-webkit-details-marker]:hidden" aria-label="Bulk actions" title="Bulk actions">
+              <span className="material-symbols-outlined" aria-hidden="true">more_horiz</span>
+            </summary>
+            <div className="absolute right-0 z-40 mt-2 w-56 rounded-xl border border-border bg-surface p-1.5 shadow-lg">
+              <p className="px-3 py-2 text-xs text-text-muted">Current page only</p>
+              {[[depletedIds,false,'Turn off empty'],[availableIds,true,'Turn on available']].map(([ids,active,label])=>(
+                <button key={label} type="button" disabled={bulkToggling||!ids.length} className="flex min-h-11 w-full items-center justify-between rounded-lg px-3 hover:bg-surface-2 disabled:opacity-50"
+                  onClick={e=>{e.currentTarget.closest('details').open=false;bulkSetActive(ids,active);}}>
+                  {label}<span className="tabular-nums">{ids.length}</span>
+                </button>
+              ))}
+            </div>
+          </details>
+          </div>
         </div>
+        {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
       </div>
 
       {recommendedConnection && (

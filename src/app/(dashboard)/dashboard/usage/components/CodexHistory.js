@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Card from '@/shared/components/Card';
+import SpeedHeading from './SpeedHeading';
 import { SegmentedControl } from '@/shared/components';
 
 const periods=['24h','7d','30d'].map(value=>({value,label:value}));
@@ -56,31 +57,40 @@ export default function CodexHistory() {
   const more=ready && (view==='hours'?data.hours.length>(page+1)*50:data.more);
   return <Card className="min-w-0 overflow-hidden p-4 text-xs text-text-primary sm:p-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className="text-sm font-semibold">Codex history & forecast</h3>
+      <SpeedHeading icon="monitoring" title="Codex history & forecast">
+        Usage sums percentage points (pp) across accounts. Coverage counts active accounts with a forecast. Risk estimates cover the next 24 hours before each reset. Changes seen alongside a cache drop may be unrelated. Details are retained for 7 days and hourly totals for 30 days.
+      </SpeedHeading>
       <SegmentedControl options={periods} size="sm" value={period} onChange={v=>{setPeriod(v);setPage(0);}} />
     </div>
     {error ? <p role="alert" className="mt-3">Could not load history. <button className={button} onClick={()=>{setError(false);setRetry(n=>n+1);}}>Retry</button></p>
       : !ready ? <p role="status" className="mt-3">Loading history…</p> : <>
-      <p className="my-3 text-text-secondary">{data.hours.length?`Recorded from the hour of ${time(data.hours.at(-1).hour)}. `:'Waiting for the first observation. '}Usage sums percentage points (pp) across accounts. Forecasts cover the next 24 hours, before each reset.</p>
-      <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-right tabular-nums">
-        <thead className="text-text-secondary"><tr>{['Window','Used','Resets','Covered / active','Empty','At risk','Earliest depletion'].map((label,i)=><th className={`py-2 ${i?'pl-3':'text-left'}`} scope="col" key={label}>{label}</th>)}</tr></thead>
-        <tbody>{Object.entries(data.forecast).map(([key,f])=>{
+      {!data.hours.length && !Object.values(data.forecast).some(f=>f.enabled) ? <p className="mt-3 text-text-secondary">Waiting for the first Codex quota sample.</p> :
+      <div className="mt-4 grid gap-3 tabular-nums md:grid-cols-2">
+        {Object.entries(data.forecast).map(([key,f])=>{
           const history=data.hours.filter(h=>h.bucket===key);
           const usage=history.filter(h=>h.used!=null);
-          return <tr className="border-t border-border" key={key}>
-            <th className="py-2 text-left font-medium" scope="row">{names[key]}</th>
-            <td>{points(usage.length?usage.reduce((sum,h)=>sum+h.used,0):null)}</td>
-            <td>{history.length?history.reduce((sum,h)=>sum+h.resets,0):'—'}</td>
-            <td>{f.covered} / {f.enabled}</td><td>{f.empty}</td>
-            <td className={f.atRisk?'font-semibold text-amber-700 dark:text-amber-300':''}>{f.covered?f.atRisk:'—'}</td><td>{time(f.earliest)}</td>
-          </tr>;
-        })}</tbody>
-      </table></div>
+          return <section key={key} className="min-w-0 space-y-3 rounded-2xl bg-surface-2 p-3 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">{names[key]}</h3>
+              <div className="flex gap-3">
+                <span className={f.empty?'font-semibold text-red-700 dark:text-red-300':'text-text-secondary'}>Empty: {f.empty}</span>
+                <span className={f.atRisk?'font-semibold text-amber-800 dark:text-amber-300':'text-text-secondary'}>At risk: {f.covered?f.atRisk:'—'}</span>
+              </div>
+            </div>
+            <div className="text-text-secondary">
+              <div className="flex flex-wrap justify-between gap-1"><span>Forecast coverage</span><span>{f.covered} / {f.enabled} active</span></div>
+              {f.enabled>0 && <progress aria-label={`${names[key]} forecast coverage`} value={f.covered} max={f.enabled} className="mt-2 block h-1.5 w-full overflow-hidden rounded-full accent-primary [&::-webkit-progress-bar]:bg-surface-3 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary"/>}
+            </div>
+            <dl className="flex flex-wrap gap-x-5 gap-y-2">
+              {[[`Used (${period})`,points(usage.length?usage.reduce((sum,h)=>sum+h.used,0):null)],['Resets',history.length?history.reduce((sum,h)=>sum+h.resets,0):'—'],['Earliest depletion',time(f.earliest)]].map(([label,value])=><div key={label}><dt className="text-text-secondary">{label}</dt><dd className="mt-1 font-semibold">{value}</dd></div>)}
+            </dl>
+          </section>;
+        })}
+      </div>}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
         <SegmentedControl options={views} size="sm" value={view} onChange={v=>{setView(v);setPage(0);}} />
-        <span className="text-text-secondary">7 days of detail · 30 days of hourly totals</span>
+        {!!data.hours.length && <span className="text-text-secondary">Recorded since {time(data.hours.at(-1).hour)}</span>}
       </div>
-      {view==='events' && <p className="mt-2 text-text-secondary">Changes seen alongside a cache drop may be unrelated.</p>}
       <ol className="mt-2 max-h-80 divide-y divide-border overflow-auto tabular-nums" key={`${view}-${page}-${period}`}>
         {rows.map((row,i)=>{
           const [date,who,what]=describe(row,view);

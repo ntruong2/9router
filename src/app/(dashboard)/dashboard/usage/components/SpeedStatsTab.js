@@ -3,6 +3,8 @@
 import { Fragment, useEffect, useState } from "react";
 import Card from "@/shared/components/Card";
 import CodexHistory from './CodexHistory';
+import SpeedHeading from './SpeedHeading';
+import ProviderIcon from '@/shared/components/ProviderIcon';
 import { SegmentedControl } from "@/shared/components";
 import { SPEED_RATING_THRESHOLDS } from "@/shared/services/speedStats.js";
 
@@ -13,6 +15,7 @@ const PERIODS = [
   { value: "7d", label: "7D" },
 ];
 const REFRESH_MS = 30_000;
+const appIcons = new Map(Object.entries({OpenCode:'opencode', 'Codex CLI':'codex', 'Claude Code':'claude', Cursor:'cursor', Cline:'cline', Antigravity:'antigravity'}));
 
 const RATING = {
   smooth: { label: "Smooth", className: "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", bar: "bg-emerald-500" },
@@ -40,10 +43,10 @@ function RatingBadge({ rating }) {
 
 function Stat({ label, value, hint }) {
   return (
-    <div className="min-w-0 rounded-xl border border-border/70 bg-surface/80 p-3">
-      <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">{label}</p>
-      <p className="mt-1 truncate text-lg font-bold tabular-nums text-text-primary">{value}</p>
-      {hint && <p className="mt-0.5 truncate text-[11px] text-text-muted">{hint}</p>}
+    <div className="min-w-0 px-2 py-2 sm:px-4">
+      <p className="text-xs font-medium text-text-secondary">{label}</p>
+      <p className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-text-primary sm:text-2xl">{value}</p>
+      <p className="mt-1 text-[11px] text-text-secondary">{hint}</p>
     </div>
   );
 }
@@ -75,6 +78,8 @@ export default function SpeedStatsTab() {
   const [error, setError] = useState(null);
   const [expanded, setExpanded] = useState(null);
   const [sessionLimit, setSessionLimit] = useState(10);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,7 +96,9 @@ export default function SpeedStatsTab() {
       clearTimeout(timer);
       if (pending || document.hidden || controller.signal.aborted) return;
       pending = true;
+      setLoading(true);
       await load();
+      if (!controller.signal.aborted) setLoading(false);
       pending = false;
       if (!document.hidden && !controller.signal.aborted) timer = setTimeout(refresh, REFRESH_MS);
     };
@@ -102,65 +109,68 @@ export default function SpeedStatsTab() {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [period]);
+  }, [period, revision]);
 
   const overall = data?.overall;
   const live = data?.live;
   const { smooth, normal } = SPEED_RATING_THRESHOLDS;
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <div data-speed="" className="flex min-w-0 flex-col gap-4">
       <Card className="flex min-w-0 flex-col gap-4 p-4 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <span className="material-symbols-outlined text-[19px]">speed</span>
-            </span>
-            <div>
-              <h2 className="text-sm font-bold tracking-tight text-text-primary">Response speed</h2>
-              <p className="text-xs text-text-secondary">TTFT measures the wait for first text, or the first chunk when text is unavailable. Refreshes every 30s.</p>
-            </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <SpeedHeading icon="speed" title="Response speed">
+              TTFT measures time to first text, or first chunk if text is unavailable. Large contexts can increase TTFT. Smooth: p50 ≤ {smooth.p50/1000}s and p90 ≤ {smooth.p90/1000}s. Normal: p50 ≤ {normal.p50/1000}s. Slow: above that. Refreshes every 30s.
+            </SpeedHeading>
+            {overall?.requests>0 && <RatingBadge rating={overall.rating}/>}
           </div>
-          <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} size="sm" />
+          <div className="flex items-center justify-between gap-2">
+            <SegmentedControl ariaLabel="Speed period" className="max-sm:flex-1 max-sm:[&_button]:flex-1 max-sm:[&_button]:px-1" options={PERIODS} value={period} onChange={setPeriod} size="sm" />
+            <button type="button" aria-label="Refresh speed" disabled={loading} onClick={()=>setRevision(n=>n+1)} className="lg-inset flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-surface-2">
+              <span className={`material-symbols-outlined ${loading?'motion-safe:animate-spin':''}`} style={{fontSize:18}}>refresh</span>
+            </button>
+          </div>
         </div>
         {error && <p className="text-xs text-red-500">Failed to load speed stats: {error}</p>}
-        {live && <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-border py-3 text-xs tabular-nums text-text-secondary">
-          <strong className="text-text-primary">{live.running} running · {live.waiting} queued</strong>
-          <span>Attempt errors {fmtPct(live.errorRate)}</span>
-          <span>Account retries {fmtPct(live.fallbackRate)}</span>
-          <span className="sm:ml-auto">{live.attempts} chat attempts on this worker since {new Date(live.since).toLocaleString()}</span>
+        {loading && !data && <p role="status" className="text-xs text-text-secondary">Loading speed metrics…</p>}
+        {overall?.requests === 0 && <p className="rounded-xl bg-surface-2 px-4 py-3 text-xs text-text-secondary">No timed requests in this window yet.</p>}
+        {overall?.requests > 0 && <div className="grid grid-cols-2 gap-y-2 rounded-2xl bg-surface-2 p-2 md:grid-cols-4">
+          <Stat label="TTFT p50" value={fmtMs(overall.p50TtftMs)} hint={'Mean '+fmtMs(overall.avgTtftMs)} />
+          <Stat label="TTFT p90" value={fmtMs(overall.p90TtftMs)} hint={'p95 '+fmtMs(overall.p95TtftMs)} />
+          <Stat label="Output speed" value={fmtTps(overall.p50OutputTps)} hint="Median after first token" />
+          <Stat label="Cached input" value={fmtPct(overall.avgCacheRatio)} hint={'Median context '+fmtTokens(overall.p50InputTokens)} />
         </div>}
-        {data?.resources && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-text-secondary">
-          <strong className="text-text-primary">This worker</strong>
+        {live && <dl className="grid grid-cols-2 gap-3 text-xs tabular-nums text-text-secondary md:grid-cols-4">
+          {[['Running',live.running],['Queued',live.waiting],['Attempt errors',fmtPct(live.errorRate)],['Account retries',fmtPct(live.fallbackRate)]].map(([label,value])=>(
+            <div key={label} className="flex flex-wrap items-center gap-x-2 sm:px-2"><dt>{label}</dt><dd className="text-sm font-semibold text-text-primary">{value}</dd></div>
+          ))}
+        </dl>}
+        <div className="flex flex-wrap items-start gap-x-5 gap-y-1 border-t border-border pt-2 text-xs text-text-secondary">
+          {data?.resources && <details className="min-w-0 open:w-full">
+            <summary className="cursor-pointer py-2 font-medium text-text-primary">Worker resources</summary>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 pb-2 tabular-nums">
           <span>CPU {data.resources.cpuPct == null ? '—' : `${data.resources.cpuPct.toFixed(1)}%`}</span>
           <span>RSS {Math.round(data.resources.rssBytes/1048576)} MiB</span>
           <span title="Timer delay sampled every 250 ms while Speed is active">Event loop (60s) {data.resources.loop?.samples
             ? `P50 ${data.resources.loop.p50.toFixed(1)} · P95 ${data.resources.loop.p95.toFixed(1)} · Max ${data.resources.loop.max.toFixed(1)} ms (${data.resources.loop.samples} samples)`
             : 'Collecting samples…'}</span>
           <span>HTTP connections {data.resources.connections ?? '—'}</span>
-        </div>}
-        {data?.cacheSavings && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-text-secondary">
+
+              {live && <span>{live.attempts} chat attempts since {new Date(live.since).toLocaleString()}</span>}
+            </div>
+          </details>}
+          {data?.cacheSavings && <details className="min-w-0 open:w-full">
+            <summary className="cursor-pointer py-2 font-medium text-text-primary">Cache savings</summary>
+            <div className="flex flex-wrap gap-x-5 gap-y-2 pb-2 tabular-nums">
           <strong className="text-text-primary">Cached input: {data.cacheSavings.cached.toLocaleString()} tokens</strong>
           <span>Estimated read savings {data.cacheSavings.usd == null ? '—' : `$${data.cacheSavings.usd.toFixed(4)}`}</span>
           <span>Pricing coverage {fmtPct(data.cacheSavings.cached ? data.cacheSavings.priced/data.cacheSavings.cached : null)} of cached tokens in timed samples</span>
-        </div>}
-        {overall && overall.requests === 0 && (
-          <p className="text-xs text-text-muted">No timed requests in this window yet. Latency is recorded for requests made after this feature was deployed.</p>
-        )}
-        {overall && overall.requests > 0 && (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-            <Stat label="Requests" value={overall.requests} hint={`${overall.streamed} streamed`} />
-            <Stat label="TTFT mean" value={fmtMs(overall.avgTtftMs)} hint="average wait" />
-            <Stat label="TTFT p50" value={fmtMs(overall.p50TtftMs)} hint="typical wait" />
-            <Stat label="TTFT p95" value={fmtMs(overall.p95TtftMs)} hint={`p90 ${fmtMs(overall.p90TtftMs)}`} />
-            <Stat label="Output speed" value={fmtTps(overall.p50OutputTps)} hint="p50 after first token" />
-            <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border/70 bg-surface/80 p-3">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Overall</p>
-              <div className="mt-1"><RatingBadge rating={overall.rating} /></div>
-              <p className="mt-0.5 truncate text-[11px] text-text-muted">median context {fmtTokens(overall.p50InputTokens)}</p>
+
             </div>
-          </div>
-        )}
+          </details>}
+          {overall?.requests>0 && <span className="py-2 sm:ml-auto">{overall.requests} requests · {overall.streamed} streamed</span>}
+        </div>
         {overall?.p50UpstreamMs != null && <div className="text-xs text-text-secondary">
           <h3 className="mb-2 font-semibold text-text-primary">Stream timing · median per stage</h3>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -169,10 +179,7 @@ export default function SpeedStatsTab() {
             ))}
           </dl>
         </div>}
-        <p className="text-[11px] text-text-muted">
-          Smooth: TTFT p50 ≤ {smooth.p50 / 1000}s and p90 ≤ {smooth.p90 / 1000}s · Normal: p50 ≤ {normal.p50 / 1000}s · Slow: above that.
-          Large contexts raise TTFT even with a high cache rate — compare the context columns before blaming the account.
-        </p>
+
       </Card>
 
       {data?.byModel?.length > 0 && (
@@ -292,31 +299,33 @@ export default function SpeedStatsTab() {
       )}
       {data?.sessions && (
         <Card className="min-w-0 overflow-hidden p-0">
-          <div className="border-b border-border px-4 py-3">
-            <h3 className="text-sm font-semibold text-text-primary">Pinned sessions · {data.sessions.length}</h3>
-            <p className="mt-1 text-xs text-text-secondary">Cache drops: from 80% or more to below 50% on requests with at least 4,096 input tokens. Changes shown are possible clues.</p>
-            <p className="mt-1 text-xs text-text-secondary">Sessions expire after 6 hours of inactivity. Switches and cached input are measured over each session, regardless of the selected period. A dash means no cache data was reported.</p>
+          <div className="px-4 py-3">
+            <SpeedHeading icon="push_pin" title={'Pinned sessions · '+data.sessions.length}>
+              Pins expire after 6 hours of inactivity. Switches and cached input cover the entire session. A dash means no cache data. Drops are changes from ≥80% to below 50% with at least 4,096 input tokens. Observed changes may be unrelated.
+            </SpeedHeading>
+            {!data.sessions.length && <p className="mt-2 text-xs text-text-secondary">No active pins with a stable session ID.</p>}
           </div>
-          {!data.sessions.length ? <p className="p-4 text-sm text-text-secondary">No active pins with a stable session ID.</p> : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[640px] text-left text-xs tabular-nums">
-                <thead className="bg-bg-subtle text-text-secondary"><tr>
-                  {['App / session','Provider','Current account','Switches','Cached input','Last routed'].map((label,i)=><th key={label} scope="col" className={`px-4 py-2 ${i>=3?'text-right':''}`}>{label}</th>)}
-                </tr></thead>
-                <tbody className="divide-y divide-border text-text-primary">
-                  {data.sessions.slice(0,sessionLimit).map(pin=><tr key={pin.session}>
-                    <td className="px-4 py-2"><strong>{pin.clientApp || 'Unknown'}</strong><div className="font-mono text-text-secondary">{pin.session}</div></td><td className="px-4 py-2">{pin.provider}</td>
-                    <td className="max-w-[240px] truncate px-4 py-2" title={pin.account}>{pin.account}</td>
-                    <td className={`px-4 py-2 text-right ${pin.switches?'font-semibold text-amber-800 dark:text-amber-300':''}`}>{pin.switches}</td>
-                    <td className="px-4 py-2 text-right">{fmtPct(pin.cacheRatio)}
-                      {pin.cacheDrops > 0 && <div className="font-medium text-amber-800 dark:text-amber-300">Drops: {pin.cacheDrops} · Latest sample: {fmtPct(pin.lastCache)}<br/>Last drop: {pin.changes.join(', ') || 'no tracked change'}</div>}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2 text-right">{new Date(pin.updated).toLocaleTimeString()}</td>
-                  </tr>)}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {data.sessions.slice(0,sessionLimit).map(pin=>(
+            <details key={pin.session} className="group border-t border-border text-xs tabular-nums open:bg-surface-2">
+              <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-3 hover:bg-surface-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_1fr_1fr_auto] [&::-webkit-details-marker]:hidden">
+                <span className="flex min-w-0 items-center gap-2 font-semibold">
+                  {appIcons.has(pin.clientApp) ? <ProviderIcon providerId={appIcons.get(pin.clientApp)} size={18} alt="" className="shrink-0 rounded"/> : <span aria-hidden="true" className="material-symbols-outlined text-primary" style={{fontSize:18}}>apps</span>}
+                  <span className="min-w-0"><span className="block truncate">{pin.clientApp || 'Unknown'}</span><span className="block truncate font-mono text-[11px] font-normal text-text-secondary">{pin.session}</span></span>
+                </span>
+                <span className="col-span-2 row-start-2 truncate text-text-secondary md:col-span-1 md:row-auto" title={pin.account}>{pin.account}</span>
+                <span className="col-span-2 flex flex-wrap justify-between gap-2 md:contents">
+                  <span className={pin.switches?'text-amber-800 dark:text-amber-300':'text-text-secondary'}>Switches: {pin.switches}</span>
+                  <span>Cache: {fmtPct(pin.cacheRatio)}{pin.cacheDrops>0 && <strong className="ml-2 text-amber-800 dark:text-amber-300">Drops: {pin.cacheDrops}</strong>}</span>
+                </span>
+                <span aria-hidden="true" className="material-symbols-outlined col-start-2 row-start-1 justify-self-end group-open:rotate-180 md:col-auto md:row-auto" style={{fontSize:18}}>expand_more</span>
+              </summary>
+              <div className="flex flex-wrap gap-x-5 gap-y-2 px-4 pb-4 text-text-secondary [overflow-wrap:anywhere]">
+                <span>{pin.provider} · Session {pin.session}</span><span>{pin.account}</span>
+                <span>Last routed: {new Date(pin.updated).toLocaleString()}</span><span>Latest sample: {fmtPct(pin.lastCache)}</span>
+                {pin.cacheDrops>0 && <span>Last drop: {pin.changes?.join(', ') || 'no tracked change'}</span>}
+              </div>
+            </details>
+          ))}
           {sessionLimit<data.sessions.length && <button type="button" className="px-4 py-3 text-xs font-semibold text-primary" onClick={()=>setSessionLimit(n=>n+25)}>Show more sessions</button>}
         </Card>
       )}
