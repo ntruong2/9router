@@ -1497,20 +1497,21 @@ export default function ProviderLimits() {
       )}
 
       {!connectionsLoading && !hasVisibleConnections && (
-        <Card padding="lg">
-          <div className="text-center py-12">
-            <span className="material-symbols-outlined text-[64px] text-text-muted opacity-20">
+        <Card padding="md" className="flex flex-col items-center text-center">
+            <span aria-hidden="true" className="material-symbols-outlined rounded-full bg-primary/10 p-2 text-primary">
               {emptyState.icon}
             </span>
-            <h3 className="mt-4 text-lg font-semibold text-text-primary">
-              {!hasEligibleConnections ? "No Providers Connected" : emptyState.title}
-            </h3>
-            <p className="mt-2 text-sm text-text-muted max-w-md mx-auto">
-              {!hasEligibleConnections
-                ? "Connect to providers with OAuth to track your API quota limits and usage."
-                : emptyState.description}
-            </p>
-          </div>
+            <h3 className="mt-2 text-base font-semibold text-text-primary">{emptyState.title}</h3>
+            <p className="mt-1 mb-4 max-w-md text-sm text-text-secondary">{emptyState.description}</p>
+            {hasEligibleConnections ? (
+              <Button variant="secondary" onClick={() => {
+                setProviderFilter("all");
+                setAccountFilter("all");
+                setPage(1);
+              }}>Reset filters</Button>
+            ) : (
+              <Button icon="add" onClick={() => router.push("/dashboard/providers")}>Add provider</Button>
+            )}
         </Card>
       )}
 

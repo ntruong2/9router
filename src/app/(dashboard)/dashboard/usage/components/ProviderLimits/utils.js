@@ -152,9 +152,8 @@ export function getConnectionsEmptyMessage(totals, providerFilter, accountFilter
   if (!totals.eligibleConnections) {
     return {
       icon: "cloud_off",
-      title: "No Providers Connected",
-      description:
-        "Connect to providers with OAuth to track your API quota limits and usage.",
+      title: "No providers connected",
+      description: "Connect a provider to track quota and usage.",
     };
   }
   if (!totals.providerFilteredConnections) {
