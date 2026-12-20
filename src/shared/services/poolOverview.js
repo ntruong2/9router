@@ -14,11 +14,18 @@ export function buildPoolOverview(connections, now = Date.now()) {
     const pool = pools.get(provider);
     pool.enabled++;
     if (slow.has(connection.id)) pool.slow++;
-    const health = getConnectionQuotaHealth(connection,now);
-    if (!health.eligible && health.reason !== 'depleted') continue;
+    const rows = (Array.isArray(snapshot?.quotas) ? snapshot.quotas : []).filter(row => {
+      if (!row?.key) return false;
+      const health = getConnectionQuotaHealth({...connection,smartQuotaSnapshot:{...snapshot,quotas:[row]}},now);
+      return health.eligible || health.reason === 'depleted';
+    });
+    if (!rows.length) continue;
     pool.measured++;
-    if (resetPriority(snapshot.quotas,now) > 0) pool.resetSoon++;
-    for (const row of snapshot.quotas) {
+    const groups = new Map();
+    for (const row of rows) {
+      const family = row.key.replace(/(?:session|weekly)(?: \([57][hd]\))?$/, '');
+      if (!groups.has(family)) groups.set(family,[]);
+      groups.get(family).push(row);
       const value = getQuotaRemainingPercentage(row);
       if (value == null || !row.key) continue;
       const bucket = pool.windows.get(row.key) || {key:row.key,count:0,total:0};
@@ -26,8 +33,9 @@ export function buildPoolOverview(connections, now = Date.now()) {
       bucket.count++;
       pool.windows.set(row.key,bucket);
     }
-    if (!health.eligible || !Array.isArray(history) || history.at(-1)?.fetchedAt !== snapshot.fetchedAt) continue;
-    const estimate = forecastQuota(history,null,now,provider);
+    if ([...groups.values()].some(group=>resetPriority(group,now)>0)) pool.resetSoon++;
+    if (!Array.isArray(history) || history.at(-1)?.fetchedAt !== snapshot.fetchedAt) continue;
+    const estimate = forecastQuota([...history.slice(0,-1),{...snapshot,quotas:rows}],null,now,provider);
     if (!estimate) continue;
     const minutes = estimate.hoursUntilEmpty * 60;
     if (minutes <= 60) pool.emptySoon++;

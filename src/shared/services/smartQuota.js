@@ -248,6 +248,12 @@ export function resetPriority(rows, now) {
   if (!rows.length) return 0;
   if (rows.some(row => (getQuotaRemainingPercentage(row) ?? 100) <= 10)) return -1;
   if (rows.some(row => getQuotaRemainingPercentage(row) == null)) return 0;
+  const keys = new Set(rows.map(row => row.key));
+  const paired = [...keys].some(key => {
+    if (key === 'session (5h)') return keys.has('weekly (7d)');
+    return /(^|_)session$/.test(key) && keys.has(key.replace(/session$/, 'weekly'));
+  });
+  if (!paired) return 0;
   return Number(rows.some(row => {
     const delay = Date.parse(row.resetAt) - now;
     return delay > 0 && delay <= HOUR_MS / 2;

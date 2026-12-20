@@ -15,6 +15,10 @@ it('keeps windows separate and counts concurrent depletion only with usable hist
   const [pool]=buildPoolOverview([a,{...a,id:'b'},{provider:'codex',id:'c'}, {...a,isActive:false}],now);
   expect(pool).toMatchObject({enabled:3,measured:2,emptySoon:2,forecastMinutes:9});
   expect(pool.windows.map(w=>w.remaining)).toEqual([20,95]);
+  a.smartQuotaSnapshot.quotas.push({key:'spark_session',remainingPercentage:0,resetAt:at(90)});
+  expect(buildPoolOverview([a],now)[0].forecastMinutes).toBe(9);
+  a.smartQuotaSnapshot.quotas.at(-1).resetAt=at(0);
+  expect(buildPoolOverview([a],now)[0].windows.map(w=>w.key)).toEqual(['session','weekly']);
   expect(buildPoolOverview([account('d',50,10)],now)[0]).toMatchObject({resetSoon:1,forecastMinutes:null});
 });
 const at = minutes => new Date(now + minutes * 60000).toISOString();
@@ -58,4 +62,6 @@ it('uses a near reset only with fresh headroom across both buckets', () => {
   expect(pick(account('low',60,15,5))).toBe('normal');
   expect(pick(account('old',60,0))).toBe('normal');
   expect(pick(account('other',60,31))).toBe('normal');
+  near.smartQuotaSnapshot.quotas.pop();
+  expect(pick(near)).toBe('normal');
 });

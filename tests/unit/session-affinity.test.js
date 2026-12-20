@@ -48,5 +48,10 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   await late({prompt_tokens:10000,cached_tokens:8000},body);
   expect((await listPins()).find(p=>p.session==='probe')).toMatchObject({cacheDrops:1,lastCache:0.3,changes:['tools']});
   expect(db.prepare("SELECT value FROM kv WHERE key='probe'").get().value).not.toContain('secret');
+  const older=await savePin('reverse','codex','first',Date.now());
+  const newer=await savePin('reverse','codex','second',Date.now());
+  await newer({prompt_tokens:10000,cached_tokens:3000},body);
+  await older({prompt_tokens:10000,cached_tokens:9000},body);
+  expect((await listPins()).find(p=>p.session==='reverse')).toMatchObject({cacheDrops:1,lastCache:0.3,changes:['account']});
   db.close();
 });

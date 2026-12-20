@@ -45,6 +45,32 @@ function prefixTags(key, body, model, connectionId) {
   };
 }
 
+// Re-evaluate adjacent samples when overlapping requests finish out of order.
+function addSample(pin, sample) {
+  const samples = pin.samples ||= [];
+  if (sample.turn <= (pin.closedTurn || 0)) return;
+  samples.push(sample);
+  samples.sort((a,b) => a.turn-b.turn);
+  pin.closedDrops ??= pin.cacheDrops || 0;
+  pin.closedChanges ??= pin.changes || [];
+  pin.cacheDrops = pin.closedDrops;
+  pin.changes = pin.closedChanges;
+  for (let i=1; i<samples.length; i++) {
+    const prev = samples[i-1], next = samples[i];
+    if (prev.ratio >= 0.8 && next.ratio < 0.5) {
+      pin.cacheDrops++;
+      pin.changes = Object.keys(next.tags).filter(k => prev.tags[k] !== next.tags[k]);
+    }
+    if (i === 1 && samples.length > 8) {
+      pin.closedDrops = pin.cacheDrops;
+      pin.closedChanges = pin.changes;
+      pin.closedTurn = next.turn;
+    }
+  }
+  if (samples.length > 8) samples.shift();
+  pin.lastCache = samples.at(-1).ratio;
+}
+
 export async function savePin(key, provider, connectionId, now) {
   const db = await getAdapter();
   let started, turn;
@@ -66,14 +92,7 @@ export async function savePin(key, provider, connectionId, now) {
     db.transaction(() => {
       const pin = read(db,key);
       if (pin?.started !== started) return;
-      if (tags && turn > (pin.sampleTurn || 0)) {
-        const ratio = Math.min(1,cached/input);
-        if (pin.lastCache >= 0.8 && ratio < 0.5) {
-          pin.cacheDrops = (pin.cacheDrops || 0) + 1;
-          pin.changes = Object.keys(tags).filter(k => pin.tags?.[k] !== tags[k]);
-        }
-        Object.assign(pin,{tags,lastCache:ratio,sampleTurn:turn});
-      }
+      if (tags) addSample(pin,{turn,tags,ratio:Math.min(1,cached/input)});
       pin.input += input;
       pin.cached += Math.min(input,cached);
       db.run('UPDATE kv SET value=? WHERE scope=? AND key=?',[JSON.stringify(pin),scope,key]);
