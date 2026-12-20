@@ -3,6 +3,7 @@ import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { appendQuotaHistory } from "../../../shared/services/smartQuota.js";
 import { quotaEstimates } from '../../../shared/services/routerHealth.js';
+import { capture, recordQuota } from './codexHistory.js';
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -302,6 +303,7 @@ export async function updateProviderConnection(id, data, { expectedRefreshToken 
       const history = existing.smartQuotaHistory || (existing.smartQuotaSnapshot ? [existing.smartQuotaSnapshot] : []);
       merged.smartQuotaHistory = appendQuotaHistory(history, normalized.smartQuotaSnapshot);
       merged.quotaEst = quotaEstimates(merged.smartQuotaHistory);
+      if (merged.provider==='codex') capture(db,()=>recordQuota(db,merged.id,merged.smartQuotaSnapshot));
     }
     upsert(db, merged);
     if (data.priority !== undefined) reorderInTx(db, existing.provider);

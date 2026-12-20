@@ -3,7 +3,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -19,6 +19,21 @@ PRAGMA busy_timeout = 5000;
 // auto-add missing tables/columns/indexes after versioned migrations.
 // For destructive changes (drop/rename/type-change), write a migration file.
 export const TABLES = {
+  codexSamples: {
+    columns: {account:'TEXT NOT NULL', bucket:'TEXT NOT NULL', at:'INTEGER NOT NULL',
+      remaining:'REAL NOT NULL', deadline:'INTEGER', used:'REAL', resets:'INTEGER NOT NULL'},
+    indexes: ['CREATE UNIQUE INDEX IF NOT EXISTS idx_cx_sample ON codexSamples(account,bucket,at)',
+      'CREATE INDEX IF NOT EXISTS idx_cx_time ON codexSamples(at)'],
+  },
+  codexHours: {
+    columns: {hour:'INTEGER NOT NULL', bucket:'TEXT NOT NULL', samples:'INTEGER DEFAULT 0',
+      used:'REAL', resets:'INTEGER DEFAULT 0', switches:'INTEGER DEFAULT 0', drops:'INTEGER DEFAULT 0'},
+    indexes: ['CREATE UNIQUE INDEX IF NOT EXISTS idx_cx_hour ON codexHours(hour,bucket)'],
+  },
+  codexEvents: {
+    columns: {id:'TEXT PRIMARY KEY', at:'INTEGER NOT NULL', kind:'TEXT NOT NULL', data:'TEXT NOT NULL'},
+    indexes: ['CREATE INDEX IF NOT EXISTS idx_cx_events ON codexEvents(at,id)'],
+  },
   _meta: {
     columns: {
       key: "TEXT PRIMARY KEY",
