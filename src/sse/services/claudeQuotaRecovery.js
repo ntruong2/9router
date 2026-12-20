@@ -110,11 +110,11 @@ async function probeConnection(conn, model) {
  * @param {string|null} model - requested model
  * @returns {Promise<boolean>} true when at least one connection was unlocked
  */
-export async function recoverClaudeRateLimitLocks(providerId, model) {
+export async function recoverClaudeRateLimitLocks(providerId, model, activeConnections) {
   if (providerId !== "claude") return false;
 
   try {
-    const connections = await getProviderConnections({ provider: providerId, isActive: true });
+    const connections = activeConnections ?? await getProviderConnections({ provider: providerId, isActive: true });
     const now = Date.now();
     for (const [id, probedAt] of probeTimes) {
       if (now - probedAt >= PROBE_TTL_MS) probeTimes.delete(id);

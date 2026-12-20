@@ -107,18 +107,22 @@ export function waitForConnectionLoad(state, version, timeoutMs, signal) {
 }
 
 export function releaseAfterEventStream(response, release, signal) {
-  if (!release || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return response;
+  if (!release) return response;
+  if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
+    release();
+    return response;
+  }
   const reader = response.body.getReader();
+  let finished = false;
   const finish = (error = false) => {
+    if (finished) return;
+    finished = true;
     signal?.removeEventListener("abort", abort);
     release({ error });
   };
-  const cancel = async (reason) => {
-    try {
-      await reader.cancel(reason);
-    } finally {
-      finish(true);
-    }
+  const cancel = (reason) => {
+    finish(true);
+    return reader.cancel(reason);
   };
   const abort = () => { cancel(signal.reason).catch(() => {}); };
   const body = new ReadableStream({

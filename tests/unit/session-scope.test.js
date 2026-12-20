@@ -4,13 +4,60 @@ import { handleChat, scopeSessionId } from "@/sse/handlers/chat.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 
 vi.mock("@/sse/services/auth.js", () => ({
+  clearProviderSessionPin: vi.fn(),
   getProviderCredentials: vi.fn(),
   extractApiKey: () => null,
   markAccountUnavailable: vi.fn(async () => ({ shouldFallback: false })),
 }));
 vi.mock("@/sse/services/tokenRefresh.js", () => ({ checkAndRefreshToken: async (_provider, credentials) => credentials }));
 vi.mock("open-sse/handlers/chatCore.js", () => ({ handleChatCore: vi.fn() }));
-vi.mock("@/lib/localDb", () => ({ getSettings: async () => ({}) }));
+import { getSettings } from "@/lib/localDb";
+import { releaseAfterEventStream } from "@/shared/services/sessionLoad.js";
+import { POST as compact } from "@/app/api/v1/responses/compact/route.js";
+vi.mock("@/lib/localDb", () => ({ getSettings: vi.fn(async () => ({})) }));
+
+it("reuses chat settings across retries but reloads them on the next request", async () => {
+  getSettings.mockClear();
+  for (const customPrompt of ['first', 'second']) {
+    getSettings.mockResolvedValue({ customPromptEnabled: true, customPrompt });
+    getProviderCredentials.mockResolvedValueOnce({ connectionId: 'a' }).mockResolvedValueOnce({ connectionId: 'b' });
+    markAccountUnavailable.mockResolvedValueOnce({ shouldFallback: true });
+    handleChatCore.mockResolvedValueOnce({ success: false, status: 503, response: new Response() })
+      .mockResolvedValueOnce({ success: true, response: new Response('ok') });
+    await handleChat(new Request('http://localhost/v1/chat/completions', { method: 'POST', body: JSON.stringify({model:'codex/test',messages:[]}) }));
+    expect(handleChatCore).toHaveBeenLastCalledWith(expect.objectContaining({ customPrompt }));
+  }
+  expect(getSettings).toHaveBeenCalledTimes(2);
+});
+
+it('releases capacity immediately on abort even if upstream cancel is pending', async () => {
+  let finish;
+  const gate = new Promise(resolve => { finish = resolve; });
+  const release = vi.fn();
+  const controller = new AbortController();
+  const response = new Response(new ReadableStream({ cancel: () => gate }), {headers:{'content-type':'text/event-stream'}});
+  const wrapped = releaseAfterEventStream(response, release, controller.signal);
+  const read = wrapped.body.getReader().read();
+  await Promise.resolve();
+  controller.abort();
+  try { expect(release).toHaveBeenCalledWith({error:true}); } finally { finish(); await read; }
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('does not start another attempt or cool down an account after client disconnect', async () => {
+  const controller = new AbortController();
+  const releaseChatSlot = vi.fn();
+  getProviderCredentials.mockResolvedValueOnce({ connectionId:'a', releaseChatSlot });
+  markAccountUnavailable.mockClear();
+  handleChatCore.mockImplementationOnce(async () => {
+    controller.abort();
+    return {success:false, status:503, response:new Response(null,{status:503})};
+  });
+  const response = await handleChat(new Request('http://localhost/v1/chat/completions', { signal:controller.signal, method:'POST',body:JSON.stringify({model:'codex/test',messages:[]}) }));
+  expect(response.status).toBe(499);
+  expect(releaseChatSlot).toHaveBeenCalledTimes(1);
+  expect(markAccountUnavailable).not.toHaveBeenCalled();
+});
 vi.mock("@/sse/services/model.js", () => ({
   getComboModels: async () => null,
   getModelInfo: async () => ({ provider: "codex", model: "test" }),
@@ -32,6 +79,23 @@ describe("session pin tenant scope", () => {
   it("keeps local sessions stable without an API key", () => {
     expect(scopeSessionId("conversation-1", null)).toBe("conversation-1");
   });
+});
+
+it('keeps the original cancellation signal and compact flag through the Responses route', async () => {
+  getProviderCredentials.mockResolvedValueOnce({ connectionId: 'a' });
+  handleChatCore.mockResolvedValueOnce({ success: true, response: new Response('ok') });
+  const request = new Request('http://localhost/v1/responses/compact', {
+    method: 'POST', body: JSON.stringify({ model: 'codex/test', input: 'history' }),
+  });
+  await compact(request);
+  const attempt = handleChatCore.mock.calls.at(-1)[0];
+  expect(attempt.body).toMatchObject({ _compact: true, input: 'history' });
+  expect(attempt.clientSignal).toBe(request.signal);
+});
+
+it('returns a client error for malformed compact input', async () => {
+  const response = await compact(new Request('http://localhost/v1/responses/compact', { method: 'POST', body: '{' }));
+  expect(response.status).toBe(400);
 });
 
 it("uses one capacity wait budget across repeated wakeups", async () => {

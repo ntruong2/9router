@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+  getProviderConnectionById: vi.fn(),
   getProviderConnections: vi.fn(),
   getSettings: vi.fn(),
   updateProviderConnection: vi.fn(),
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/localDb", () => ({
+  getProviderConnectionById: mocks.getProviderConnectionById,
   getProviderConnections: mocks.getProviderConnections,
   getSettings: mocks.getSettings,
   getProxyPools: vi.fn(),
@@ -41,6 +43,36 @@ beforeEach(() => {
   mocks.getSettings.mockResolvedValue({});
 });
 
+it("keeps same-provider ordering without blocking unrelated providers", async () => {
+  const reads = [];
+  let unblock;
+  const gate = new Promise(resolve => { unblock = resolve; });
+  mocks.getProviderConnections.mockImplementation(async ({ provider }) => {
+    reads.push(provider);
+    if (provider === 'openai') await gate;
+    return [];
+  });
+  const requests = ['openai', 'openai', 'chatgpt'].map(p => getProviderCredentials(p, null, 'test'));
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    expect(reads).toEqual(['openai', 'chatgpt']);
+  } finally {
+    unblock();
+    await Promise.all(requests);
+  }
+  expect(reads).toEqual(['openai', 'chatgpt', 'openai']);
+});
+
+it.each(['codex', 'claude'])('reads a 500-account %s pool once for selection and quota recovery', async provider => {
+  const rows = Array.from({ length: 500 }, (_, i) => ({ id: `account-${i}`, provider, authType: 'oauth', isActive: true }));
+  mocks.getProviderConnections.mockResolvedValue(rows);
+  const result = await getProviderCredentials(provider, null, 'test', { settings: {} });
+  expect(result.connectionId).toBe('account-0');
+  expect(result.availableAccountCount).toBe(500);
+  expect(mocks.getProviderConnections).toHaveBeenCalledTimes(1);
+  expect(mocks.getSettings).not.toHaveBeenCalled();
+});
+
 describe("Antigravity quota-aware routing", () => {
   it.each([
     ["45", null, "Rate limited", 45],
@@ -52,10 +84,11 @@ describe("Antigravity quota-aware routing", () => {
     vi.useFakeTimers();
     const now = Date.parse("2026-09-01T00:00:00Z");
     vi.setSystemTime(now);
-    mocks.getProviderConnections.mockResolvedValue([{ id: "rate-account" }]);
+    mocks.getProviderConnectionById.mockResolvedValue({ id: "rate-account" });
     try {
       await expect(markAccountUnavailable("rate-account", 429, message, "codex", "model", reset, header))
         .resolves.toEqual({ shouldFallback: true, cooldownMs: seconds * 1000 });
+      expect(mocks.getProviderConnections).not.toHaveBeenCalled();
       expect(mocks.updateProviderConnection).toHaveBeenCalledWith("rate-account", expect.objectContaining({
         modelLock_model: new Date(now + seconds * 1000).toISOString(),
       }));

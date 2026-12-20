@@ -58,7 +58,7 @@ function getClaudeCompactModel({ headers, endpoint }, body) {
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null) {
+export async function handleChat(request, clientRawRequest = null, { compact = false } = {}) {
   let body;
   try {
     body = await request.json();
@@ -66,6 +66,11 @@ export async function handleChat(request, clientRawRequest = null) {
     log.warn("CHAT", "Invalid JSON body");
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid JSON body");
   }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, "Expected a JSON object");
+  }
+  if (compact) body._compact = true;
 
   // Build clientRawRequest for logging (if not provided)
   if (!clientRawRequest) {
@@ -166,7 +171,7 @@ export async function handleChat(request, clientRawRequest = null) {
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { comboName: modelStr, isFallback: true });
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { settings, comboName: modelStr, isFallback: true });
         },
         log,
         comboName: modelStr,
@@ -183,7 +188,7 @@ export async function handleChat(request, clientRawRequest = null) {
       models: augmentedModels,
       onAttempt: withCapacityAdapterStripping(
         (b, m, fallback) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, {
-          comboName: modelStr, isFallback: fallback || m !== comboModels[0],
+          settings, comboName: modelStr, isFallback: fallback || m !== comboModels[0],
         }),
         adapterAdded
       ),
@@ -217,7 +222,7 @@ export async function handleChat(request, clientRawRequest = null) {
       body,
       models: soloAugmented,
       onAttempt: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { isFallback: m !== modelStr }),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { settings, isFallback: m !== modelStr }),
         adapterAdded
       ),
       log,
@@ -226,13 +231,15 @@ export async function handleChat(request, clientRawRequest = null) {
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null);
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, { settings });
 }
 
 /**
  * Handle single model chat request
  */
 async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, requestedModel = null, routing = {}) {
+  const chatSettings = routing.settings;
+  if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
   const modelInfo = await getModelInfo(modelStr);
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
   const sessionId = scopeSessionId(session?.sessionId || null, apiKey);
@@ -241,7 +248,6 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   if (!modelInfo.provider) {
     const comboModels = await getComboModels(modelStr);
     if (comboModels) {
-      const chatSettings = await getSettings();
       // Check for combo-specific strategy first, fallback to global
       const comboStrategies = chatSettings.comboStrategies || {};
       const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
@@ -264,7 +270,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
               const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
               cleanRawReq = { ...clientRawRequest, body: cleanBody };
             }
-            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { comboName: routing.comboName || modelStr, isFallback: true });
+            return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { ...routing, comboName: routing.comboName || modelStr, isFallback: true });
           },
           log,
           comboName: modelStr,
@@ -283,7 +289,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         models: augmentedModels,
         onAttempt: withCapacityAdapterStripping(
           (b, m, fallback) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, {
-            comboName: routing.comboName || modelStr,
+            settings: chatSettings, comboName: routing.comboName || modelStr,
             isFallback: routing.isFallback || fallback || m !== comboModels[0],
           }),
           adapterAdded
@@ -335,12 +341,18 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let capacityDeadline;
 
   while (true) {
+    if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
     const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, {
+      settings: chatSettings,
       requestedModel: requestedModel || model,
       paidFallback: { comboName: routing.comboName, isFallback: routing.isFallback === true || excludeConnectionIds.size > 0 },
       sessionId,
       reserveChatSlot: true,
     });
+    if (request?.signal?.aborted) {
+      credentials?.releaseChatSlot?.({ error: true });
+      return errorResponse(499, "Request aborted");
+    }
     if (credentials?.paidFallbackBlocked) {
       const { provider, model, message } = credentials.paidFallbackBlocked;
       log.warn("FALLBACK", `Paid fallback blocked for ${provider}/${model}`);
@@ -399,14 +411,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
     }
 
-    // Use shared chatCore
-    let chatSettings;
-    try {
-      chatSettings = await getSettings();
-    } catch (error) {
-      credentials.releaseChatSlot?.({ error: true });
-      throw error;
-    }
+    // Reuse the request's configuration for each account attempt.
     const { active, presets } = chatSettings.customPromptConfig || {};
     const promptPreset = chatSettings.customPromptEnabled && presets?.find(p => p.name === active);
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
@@ -419,7 +424,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         throw error;
       }
     }
+    if (request?.signal?.aborted) {
+      credentials.releaseChatSlot?.({ error: true });
+      return errorResponse(499, "Request aborted");
+    }
     const result = await handleChatCore({
+      clientSignal: request?.signal,
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
       credentials: refreshedCredentials,
@@ -479,6 +489,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return result.response;
     }
     credentials.releaseChatSlot?.({ error: true });
+
+    if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling

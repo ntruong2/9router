@@ -147,7 +147,6 @@ describe("Codex usage lock recovery", () => {
     const locked = lockedConnection();
     mocks.getProviderConnections
       .mockResolvedValueOnce([locked])            // first selection: all locked
-      .mockResolvedValueOnce([locked])            // recovery reads the lock
       .mockResolvedValue([clearedConnection(locked)]); // second selection: unlocked
     mocks.getCodexUsage.mockResolvedValue({ limitReached: false });
 

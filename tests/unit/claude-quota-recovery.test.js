@@ -188,7 +188,6 @@ describe("Claude usage lock recovery", () => {
     const locked = lockedConnection();
     mocks.getProviderConnections
       .mockResolvedValueOnce([locked])
-      .mockResolvedValueOnce([locked])
       .mockResolvedValue([clearedConnection(locked)]);
     mocks.getClaudeUsage.mockResolvedValue(healthyUsage());
 

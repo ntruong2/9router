@@ -32,7 +32,7 @@ vi.mock("../../open-sse/utils/bypassHandler.js", () => ({
 
 vi.mock("../../open-sse/utils/streamHandler.js", () => ({
   createStreamController: vi.fn(() => ({
-    signal: undefined,
+    signal: new AbortController().signal,
     handleComplete: vi.fn(),
     handleError: vi.fn(),
   })),
@@ -135,6 +135,19 @@ describe("forceStream provider config", { timeout: 20_000 }, () => {
   beforeEach(() => {
     executeMock.mockReset();
     executeMock.mockRejectedValue(new Error("boom"));
+  });
+
+  it("cancels the upstream request when the client disconnects before headers", async () => {
+    const { handleChatCore } = await import("../../open-sse/handlers/chatCore.js");
+    const client = new AbortController();
+    let cancelled;
+    executeMock.mockImplementationOnce(async ({signal}) => {
+      client.abort();
+      cancelled = signal.aborted;
+      throw new DOMException("abort", "AbortError");
+    });
+    await handleChatCore({ ...makeOptions(true), clientSignal: client.signal });
+    expect(cancelled).toBe(true);
   });
 
   it("only openai/codex/commandcode force streaming", async () => {

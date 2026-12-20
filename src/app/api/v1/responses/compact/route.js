@@ -26,12 +26,5 @@ export async function OPTIONS() {
  */
 export async function POST(request) {
   await ensureInitialized();
-  const body = await request.json();
-  body._compact = true;
-  const newRequest = new Request(request.url, {
-    method: "POST",
-    headers: request.headers,
-    body: JSON.stringify(body)
-  });
-  return await handleChat(newRequest);
+  return handleChat(request, null, { compact: true });
 }

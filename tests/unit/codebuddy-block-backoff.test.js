@@ -4,7 +4,7 @@ import { checkFallbackError } from "../../open-sse/services/accountFallback.js";
 import { handleComboChat } from "../../open-sse/services/combo.js";
 
 const db = vi.hoisted(() => ({
-  getProviderConnections: vi.fn(),
+  getProviderConnectionById: vi.fn(),
   updateProviderConnection: vi.fn(),
 }));
 vi.mock("@/lib/localDb", () => db);
@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-22T00:00:00.000Z"));
   vi.spyOn(console, "error").mockImplementation(() => {});
-  db.getProviderConnections.mockResolvedValue([{ id: "cb-account", backoffLevel: 2 }]);
+  db.getProviderConnectionById.mockResolvedValue({ id: "cb-account", backoffLevel: 2 });
 });
 afterEach(() => {
   vi.useRealTimers();

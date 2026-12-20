@@ -21,8 +21,8 @@ const RATE_LIMIT_RECOVERY = {
   claude: recoverClaudeRateLimitLocks,
 };
 
-// Mutex to prevent race conditions during account selection
-let selectionMutex = Promise.resolve();
+// Serialize reservations and rotation updates only within the same provider.
+const selectionQueues = new Map();
 const sessionPins = globalThis[Symbol.for("9router.sessionAccountPins")] ||= createSessionPinState();
 const sessionLoad = globalThis[Symbol.for("9router.sessionLoad")] ||= createSessionLoadState();
 const imageLoad = globalThis[Symbol.for("9router.imageLoad")] ||= createImageLoadState();
@@ -92,9 +92,11 @@ export function quotaAccountExclusion(connection, provider, model, requestedMode
  * @param {string} [options.authType] - Require connections of the given authentication type
  */
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
-  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
   const providerId = resolveProviderId(provider);
   const recoverRateLimitLocks = RATE_LIMIT_RECOVERY[providerId];
+  // Keep the selection snapshot private to this call; re-read after any successful recovery.
+  const snapshot = recoverRateLimitLocks ? {} : null;
+  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options, snapshot);
   if (!recoverRateLimitLocks) return credentials;
 
   // A Codex or Claude usage limit can be reset outside 9router (for example a
@@ -103,16 +105,16 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
   // While another account serves the request, probe the locked ones in the
   // background (throttled per connection) so a reset is picked up without delay.
   if (!credentials?.allRateLimited) {
-    recoverRateLimitLocks(providerId, model);
+    recoverRateLimitLocks(providerId, model, snapshot.connections);
     return credentials;
   }
 
   // Every account is locked: wait for the probe, then select again.
-  if (!await recoverRateLimitLocks(providerId, model)) return credentials;
+  if (!await recoverRateLimitLocks(providerId, model, snapshot.connections)) return credentials;
   return selectProviderCredentials(provider, excludeConnectionIds, model, options);
 }
 
-async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
+async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}, snapshot = null) {
   // Normalize to Set for consistent handling
   const excludeSet = excludeConnectionIds instanceof Set
     ? excludeConnectionIds
@@ -120,20 +122,18 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
   const requiredAuthType = options?.authType;
-  // Acquire mutex to prevent race conditions
-  const currentMutex = selectionMutex;
+  const providerId = resolveProviderId(provider);
+  const currentMutex = selectionQueues.get(providerId);
   let resolveMutex;
-  selectionMutex = new Promise(resolve => { resolveMutex = resolve; });
+  const tail = new Promise(resolve => { resolveMutex = resolve; });
+  selectionQueues.set(providerId, tail);
 
   try {
-    await currentMutex;
-
-    // Resolve alias to provider ID (e.g., "kc" -> "kilocode")
-    const providerId = resolveProviderId(provider);
+    if (currentMutex) await currentMutex;
 
     // Inject a virtual connection for no-auth free providers (with optional proxy pool from settings)
     if (FREE_PROVIDERS[providerId]?.noAuth) {
-      const settings = await getSettings();
+      const settings = options.settings ?? await getSettings();
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
       let pickedId = override.proxyPoolId || null;
@@ -160,10 +160,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     }
 
     const activeConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    if (snapshot) snapshot.connections = activeConnections;
     const connections = requiredAuthType
       ? activeConnections.filter((connection) => connection.authType === requiredAuthType)
       : activeConnections;
-    log.debug("AUTH", `${provider} | total connections: ${connections.length}, excludeIds: ${excludeSet.size > 0 ? [...excludeSet].join(",") : "none"}, model: ${model || "any"}`);
+    log.debug("AUTH", `${provider} | total connections: ${connections.length}, excluded: ${excludeSet.size}, model: ${model || "any"}`);
 
     if (connections.length === 0) {
       log.warn("AUTH", `No credentials for ${provider}`);
@@ -189,14 +190,6 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     });
 
     log.debug("AUTH", `${provider} | available: ${availableConnections.length}/${connections.length}`);
-    connections.forEach(c => {
-      const excluded = excludeSet.has(c.id);
-      const locked = isModelLockActive(c, model);
-      if (excluded || locked) {
-        const lockUntil = getEarliestModelLockUntil(c);
-        log.debug("AUTH", `  → ${c.id?.slice(0, 8)} | ${excluded ? "excluded" : ""} ${locked ? `modelLocked(${model}) until ${lockUntil}` : ""}`);
-      }
-    });
 
     if (availableConnections.length === 0) {
       // Find earliest persistent lock or lazy Antigravity quota-cache reset for retry timing.
@@ -226,7 +219,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       return null;
     }
 
-    const settings = await getSettings();
+    const settings = options.settings ?? await getSettings();
     const pinConfigured = isSessionPinEnabled(settings, providerId);
     const sessionPinEnabled = options.sessionId && pinConfigured;
     // Smart load: in-flight requests are always tracked so the least-loaded account is preferred,
@@ -278,8 +271,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         return { allRateLimited: true, retryAfter: null, retryAfterHuman: "quota exhausted" };
       }
     }
-    const preferred = availableConnections.find(({ id }) => id === preferredConnectionId);
-    const pinned = availableConnections.find(({ id }) => id === pinnedSessionId);
+    const preferred = preferredConnectionId && availableConnections.find(({ id }) => id === preferredConnectionId);
+    const pinned = pinnedSessionId && availableConnections.find(({ id }) => id === pinnedSessionId);
     if (balanceImageLoad) {
       imageLoad.maxQueue = settings.imageQueueMaxSize || imageLoad.maxQueue;
       const maxConcurrent = imageLimit;
@@ -367,7 +360,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       _connection: connection
     };
   } finally {
-    if (resolveMutex) resolveMutex();
+    if (selectionQueues.get(providerId) === tail) selectionQueues.delete(providerId);
+    resolveMutex();
   }
 }
 
@@ -385,8 +379,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
  */
 export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null, retryAfter = null) {
   if (!connectionId || connectionId === "noauth") return { shouldFallback: false, cooldownMs: 0 };
-  const connections = await getProviderConnections({ provider });
-  const conn = connections.find(c => c.id === connectionId);
+  const conn = await getProviderConnectionById(connectionId);
   const backoffLevel = conn?.backoffLevel || 0;
 
   // Callers that don't pass resetsAtMs (e.g. image generation) still get the exact reset when the
