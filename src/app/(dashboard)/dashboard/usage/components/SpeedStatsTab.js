@@ -134,7 +134,9 @@ export default function SpeedStatsTab() {
           <strong className="text-text-primary">This worker</strong>
           <span>CPU {data.resources.cpuPct == null ? '—' : `${data.resources.cpuPct.toFixed(1)}%`}</span>
           <span>RSS {Math.round(data.resources.rssBytes/1048576)} MiB</span>
-          <span>Event loop delay {data.resources.loopMs.toFixed(1)} ms</span>
+          <span title="Timer delay sampled every 250 ms while Speed is active">Event loop (60s) {data.resources.loop?.samples
+            ? `P50 ${data.resources.loop.p50.toFixed(1)} · P95 ${data.resources.loop.p95.toFixed(1)} · Max ${data.resources.loop.max.toFixed(1)} ms (${data.resources.loop.samples} samples)`
+            : 'Collecting samples…'}</span>
           <span>HTTP connections {data.resources.connections ?? '—'}</span>
         </div>}
         {data?.cacheSavings && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-text-secondary">

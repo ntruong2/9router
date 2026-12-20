@@ -41,10 +41,17 @@ function prefixTags(key, body, model, connectionId) {
     if (!['system','developer'].includes(message?.role)) break;
     prefix.push(message.content);
   }
-  return {
+  const system=JSON.stringify(prefix);
+  const tools=JSON.stringify(body?.tools);
+  return {prefixLength:system.length+(tools?.length||0),tags:{
     model: pinKey(key,model ?? body?.model), account: pinKey(key,connectionId),
-    system: pinKey(key,prefix), tools: pinKey(key,body?.tools),
-  };
+    system: hashSerialized(key,system), tools: hashSerialized(key,tools??'null'),
+  }};
+}
+
+// Preserve the original hash of [key,value] without serializing the prefix twice.
+function hashSerialized(key,json) {
+  return createHash('sha256').update(`[${JSON.stringify(key)},`).update(json).update(']').digest('hex');
 }
 
 // Re-evaluate adjacent samples when overlapping requests finish out of order.
@@ -96,13 +103,13 @@ export async function savePin(key, provider, connectionId, now, {compact=false,r
     const input = tokens?.prompt_tokens;
     const cached = tokens?.cached_tokens ?? tokens?.cache_read_input_tokens;
     if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(cached) || cached < 0) return;
-    const tags = input >= 4096 ? prefixTags(key,body,model,connectionId) : null;
+    const prefix = input >= 4096 ? prefixTags(key,body,model,connectionId) : null;
     db.transaction(() => {
       const pin = read(db,key);
       if (pin?.started !== started) return;
-      if (tags) {
-        const sample={turn,tags,ratio:Math.min(1,cached/input)};
-        if (provider==='codex') Object.assign(sample,{at:now,compact:!!compact,ref:accountRef(connectionId)});
+      if (prefix) {
+        const sample={turn,tags:prefix.tags,ratio:Math.min(1,cached/input)};
+        if (provider==='codex') Object.assign(sample,{at:now,compact:!!compact,ref:accountRef(connectionId),prefixLength:prefix.prefixLength});
         addSample(pin,sample,provider==='codex' && (sample.ratio<0.5 || pin.samples?.at(-1)?.turn>turn)
           ? samples=>capture(db,()=>reconcileDrops(db,key,started,samples,sample)) : undefined);
       }

@@ -29,6 +29,8 @@ it('shares speed work by period, expires and retries failures', async () => {
   const body = await responses[2].json();
   expect(body.pools[0]).toMatchObject({provider:'codex',enabled:1,windows:[]});
   expect(body.resources.rssBytes).toBeGreaterThan(0);
+  expect(Number.isFinite(body.resources.loopMs)).toBe(true);
+  expect(body.resources.loop.samples).toBe(0);
   expect(body.health).toEqual([]);
   expect(body.cacheSavings).toEqual({cached:0,priced:0,usd:null});
   expect(JSON.stringify(body.pools)).not.toContain('secret');

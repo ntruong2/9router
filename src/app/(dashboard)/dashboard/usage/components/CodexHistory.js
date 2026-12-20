@@ -19,9 +19,14 @@ function describe(row,view) {
   if (view==='samples') return [time(row.at),row.account,
     `${names[row.bucket]} · ${row.remaining.toFixed(1)}% left · ${row.resets?'Reset observed · ':''}Next reset: ${time(row.deadline)}`];
   const changes=[...(row.changes||[]),...(row.compact?['compact']:[])];
+  const reason=row.reason==='HTTP 429' ? `HTTP 429 · ${{quota:'Quota exhausted',rate:'Rate limited'}[row.limitKind]||'Unknown limit'}`
+    : row.reason==='unknown'?'Unknown reason':row.reason;
+  const details=[changes.length?'Observed: '+changes.join(', '):'No prefix change detected',
+    row.gapMs!=null && `${(row.gapMs/1000).toFixed(1)}s between samples`,
+    row.prefixDelta!=null && `System + tools: ${row.prefixDelta>0?'+':''}${row.prefixDelta} chars`].filter(Boolean);
   return [time(row.at),`Session ${row.session}`,row.kind==='switch'
-    ? `${row.from} → ${row.to} · ${row.reason==='unknown'?'Unknown reason':row.reason}`
-    : `${row.account} · Cache ${pct(row.before)} → ${pct(row.after)} · ${changes.length?'Observed: '+changes.join(', '):'No prefix change detected'}`];
+    ? `${row.from} → ${row.to} · ${reason}`
+    : `${row.account} · Cache ${pct(row.before)} → ${pct(row.after)} · ${details.join(' · ')}`];
 }
 
 export default function CodexHistory() {

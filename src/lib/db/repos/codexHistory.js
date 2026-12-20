@@ -41,6 +41,9 @@ export function reconcileDrops(db,key,started,samples,sample) {
     if (prev.ratio<0.8 && i===pos) continue;
     event(db,key,started,next.turn,'drop',next.at,prev.ratio<0.8 ? null : {
       before:prev.ratio,after:next.ratio,compact:!!next.compact,
+      gapMs:prev.at!=null ? Math.max(0,next.at-prev.at) : null,
+      prefixDelta:Number.isFinite(prev.prefixLength) && Number.isFinite(next.prefixLength)
+        ? next.prefixLength-prev.prefixLength : null,
       changes:Object.keys(next.tags).filter(k=>prev.tags[k]!==next.tags[k]),
       account:next.ref,
     });
