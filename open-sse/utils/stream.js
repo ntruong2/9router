@@ -98,6 +98,16 @@ export function createSSEStream(options = {}) {
   let openAIResponsesTerminalSeen = false;
   let openAIResponsesDoneSent = false;
   let streamDoneSent = false;  // track duplicate [DONE] across transform + flush
+  const responsesToChat = targetFormat === FORMATS.OPENAI_RESPONSES && sourceFormat === FORMATS.OPENAI;
+  // Responses can end at response.completed, with no upstream [DONE]. Emit
+  // the chat sentinel after the translated finish chunk, even before EOF.
+  const finishChat = (controller) => {
+    if (!responsesToChat || streamDoneSent || !state.finishReasonSent) return;
+    streamDoneSent = true;
+    reqLogger?.appendConvertedChunk?.(SSE_DONE);
+    controller.enqueue(sharedEncoder.encode(SSE_DONE));
+    finalizeStream();
+  };
   let finalized = false;
   let completionFlushTimer = null;
 
@@ -369,7 +379,7 @@ export function createSSEStream(options = {}) {
             reqLogger?.appendConvertedChunk?.(doneOutput);
             controller.enqueue(sharedEncoder.encode(doneOutput));
           }
-          streamDoneSent = true;
+          if (!responsesToChat) streamDoneSent = true;
           if (keepsOpenAIResponsesFormat) openAIResponsesDoneSent = true;
           continue;
         }
@@ -471,6 +481,7 @@ export function createSSEStream(options = {}) {
           }
         }
 
+        finishChat(controller);
         // The completion deferral can outlive the upstream: a broken chat upstream
         // may stall after finish_reason with no usage trailer and no [DONE], holding
         // the connection open. Bound the wait so the client still gets a terminal event.
@@ -559,7 +570,10 @@ export function createSSEStream(options = {}) {
           }
         }
 
-        const flushed = translateResponse(targetFormat, sourceFormat, null, state);
+        // A null Responses chunk synthesizes a stop even for a broken transport.
+        // Only real provider events can finish a translated chat stream.
+        finishChat(controller);
+        const flushed = responsesToChat ? null : translateResponse(targetFormat, sourceFormat, null, state);
 
         if (flushed?._openaiIntermediate) {
           for (const item of flushed._openaiIntermediate) {

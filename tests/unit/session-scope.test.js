@@ -98,6 +98,18 @@ it('returns a client error for malformed compact input', async () => {
   expect(response.status).toBe(400);
 });
 
+it('reports routing, preparation and provider time separately on the stream', async () => {
+  getProviderCredentials.mockResolvedValueOnce({ connectionId:'a' });
+  handleChatCore.mockImplementationOnce(async ({timing}) => {
+    if (timing) Object.assign(timing, { prepare: 10, upstream: 150 });
+    return { success:true, response:new Response('data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}}) };
+  });
+  const response = await handleChat(new Request('http://localhost/v1/chat/completions', {
+    method:'POST',body:JSON.stringify({model:'codex/test',messages:[],stream:true}),
+  }));
+  expect(response.headers.get('server-timing')).toMatch(/route;dur=[\d.]+, prepare;dur=10, upstream;dur=150/);
+});
+
 it("uses one capacity wait budget across repeated wakeups", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
   try {

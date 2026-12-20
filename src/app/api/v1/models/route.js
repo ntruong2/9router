@@ -67,6 +67,33 @@ function comboSeatCapabilities(seat) {
   return getCapabilitiesForModel(ALIAS_TO_PROVIDER_ID[alias] || alias, model);
 }
 
+// Only the anonymous OpenCode catalog is shared. Account selection, enabled
+// models and API-key filtering still run for every request.
+let publicCatalog;
+let catalogPending;
+async function getOpenCodeCatalog() {
+  if (publicCatalog?.expires > Date.now()) return publicCatalog.data;
+  if (!catalogPending) {
+    catalogPending = fetch("https://opencode.ai/zen/v1/models", {
+      headers: { "x-opencode-client": "desktop" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    }).then(async res => {
+      if (!res.ok) {
+        await res.body?.cancel();
+        return null;
+      }
+      const data = await res.json();
+      const rows = Array.isArray(data?.models) ? data.models : data?.data;
+      if (Array.isArray(rows) && rows.some(m => typeof (m?.id || m?.name) === "string")) {
+        publicCatalog = { data, expires: Date.now() + 60_000 };
+      }
+      return data;
+    }).finally(() => { catalogPending = null; });
+  }
+  return catalogPending;
+}
+
 // Per-provider live model resolvers. Each receives a connection record and
 // returns { models: [{ id, name? }, ...] } | null on failure.
 // Adding a provider here makes /v1/models prefer the live catalog for it.
@@ -74,12 +101,7 @@ const LIVE_MODEL_RESOLVERS = {
   minimax: (conn) => resolveMiniMaxModels(conn),
   opencode: async (conn) => {
     try {
-      const res = await fetch("https://opencode.ai/zen/v1/models", {
-        headers: { "x-opencode-client": "desktop" },
-        cache: "no-store",
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
+      const data = await getOpenCodeCatalog();
       const raw = Array.isArray(data?.models) ? data.models : Array.isArray(data?.data) ? data.data : [];
       const KNOWN_FREE = new Set(["big-pickle"]);
       const DEAD = new Set(["deepseek-v4-flash-free"]);

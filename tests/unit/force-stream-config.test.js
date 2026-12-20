@@ -150,6 +150,20 @@ describe("forceStream provider config", { timeout: 20_000 }, () => {
     expect(cancelled).toBe(true);
   });
 
+  it('measures the executor wait separately from translation even on failure', async () => {
+    const { handleChatCore } = await import('../../open-sse/handlers/chatCore.js');
+    const timing = {};
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
+    try {
+      executeMock.mockImplementationOnce(async () => {
+        clock.mockReturnValue(350);
+        throw new Error('fixture');
+      });
+      await handleChatCore({ ...makeOptions(true), timing });
+      expect(timing).toMatchObject({prepare: 0, upstream: 250});
+    } finally { clock.mockRestore(); }
+  });
+
   it("only openai/codex/commandcode force streaming", async () => {
     const { PROVIDERS } = await import("../../open-sse/config/providers.js");
     for (const id of FORCED) {

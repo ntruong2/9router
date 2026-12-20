@@ -59,6 +59,7 @@ function getClaudeCompactModel({ headers, endpoint }, body) {
  * Format detection and translation handled by translator
  */
 export async function handleChat(request, clientRawRequest = null, { compact = false } = {}) {
+  const routeStart = performance.now();
   let body;
   try {
     body = await request.json();
@@ -171,7 +172,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { settings, comboName: modelStr, isFallback: true });
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { settings, routeStart, comboName: modelStr, isFallback: true });
         },
         log,
         comboName: modelStr,
@@ -188,7 +189,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
       models: augmentedModels,
       onAttempt: withCapacityAdapterStripping(
         (b, m, fallback) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, {
-          settings, comboName: modelStr, isFallback: fallback || m !== comboModels[0],
+          settings, routeStart, comboName: modelStr, isFallback: fallback || m !== comboModels[0],
         }),
         adapterAdded
       ),
@@ -222,7 +223,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
       body,
       models: soloAugmented,
       onAttempt: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { settings, isFallback: m !== modelStr }),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { settings, routeStart, isFallback: m !== modelStr }),
         adapterAdded
       ),
       log,
@@ -231,7 +232,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, { settings });
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, { settings, routeStart });
 }
 
 /**
@@ -289,7 +290,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         models: augmentedModels,
         onAttempt: withCapacityAdapterStripping(
           (b, m, fallback) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, {
-            settings: chatSettings, comboName: routing.comboName || modelStr,
+            ...routing, comboName: routing.comboName || modelStr,
             isFallback: routing.isFallback || fallback || m !== comboModels[0],
           }),
           adapterAdded
@@ -428,7 +429,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       credentials.releaseChatSlot?.({ error: true });
       return errorResponse(499, "Request aborted");
     }
+    // Time before the selected attempt includes any previous fallback attempts.
+    const timing = { route: performance.now() - routing.routeStart };
     const result = await handleChatCore({
+      timing,
       clientSignal: request?.signal,
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
@@ -481,6 +485,10 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     });
 
     if (result.success) {
+      if (Number.isFinite(timing.upstream)) {
+        const metrics = ["route", "prepare", "upstream"].map(name => `${name};dur=${Math.round(timing[name])}`);
+        result.response.headers.set("Server-Timing", metrics.join(", "));
+      }
       const contentType = result.response?.headers?.get("content-type") || "";
       if (contentType.includes("text/event-stream")) {
         return releaseAfterEventStream(result.response, credentials.releaseChatSlot, request?.signal);
