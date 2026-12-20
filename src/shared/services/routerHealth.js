@@ -1,4 +1,4 @@
-import { forecastQuota, getConnectionQuotaHealth, matchQuotaRows, resetPriority } from './smartQuota.js';
+import { forecastQuota, getConnectionQuotaHealth, getRecommendedConnection, matchQuotaRows, resetPriority } from './smartQuota.js';
 
 const attempts = globalThis[Symbol.for('9router.attemptsByModel')] ||= new Map();
 const overloads = globalThis[Symbol.for('9router.overloads')] ||= new Map();
@@ -55,6 +55,28 @@ export function reliability(connection,model,now=Date.now(),bucketModel=model) {
   const {health} = quota(connection,bucketModel,now);
   return Math.round(50*(1-failed) + 20*Math.max(0,1-median/10000) +
     10*Math.max(0,1-spread/10000) + (health.eligible ? health.remainingPercentage/5 : 0));
+}
+
+function nearDepletion(connection,rows,now) {
+  return rows.some(row=>{
+    const eta=connection.quotaEst?.[row.key];
+    const reset=Date.parse(row.resetAt);
+    return Number.isFinite(eta) && eta<=now+3600000 && reset>now && eta<reset;
+  });
+}
+
+// Apply after the latency tie break so it cannot reselect a short-lived window.
+export function preferRunway(selected,candidates,model,now) {
+  if (!selected?.quotaEst || candidates.length<2) return selected;
+  const current=quota(selected,model,now);
+  if (current.health.stale || !nearDepletion(selected,current.rows,now)) return selected;
+  const alternatives=candidates.filter(c=>{
+    if ((c.priority||999)!==(selected.priority||999)) return false;
+    const {rows,health}=quota(c,model,now);
+    return health.eligible && health.remainingPercentage>10 && rows.length>=2 &&
+      rows.every(row=>Date.parse(row.resetAt)>now) && !nearDepletion(c,rows,now);
+  });
+  return getRecommendedConnection(alternatives,now,model,'codex') || selected;
 }
 
 export function chooseShared(candidates,baseline,counts,model,requestedModel,now) {

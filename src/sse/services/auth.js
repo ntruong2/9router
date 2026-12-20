@@ -11,7 +11,7 @@ import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
 import { pinKey, readPin, savePin, releasePin } from '@/lib/db/repos/sessionPins.js';
 import { breakLatencyTie, recordLatency } from "@/shared/services/streamLatency.js";
-import { accountLimit, chooseShared, observeAttempt } from '@/shared/services/routerHealth.js';
+import { accountLimit, chooseShared, observeAttempt, preferRunway } from '@/shared/services/routerHealth.js';
 import { getPaidFallbackDecision } from "@/shared/services/fallbackPolicy.js";
 import { createSessionPinState, getPinnedConnectionId, pinConnection, clearSessionPin, isSessionPinEnabled, leastSharedConnections } from "@/shared/services/sessionAccountPin.js";
 import { getConnectionQuotaHealth, getRecommendedConnection, isDepletedUntilReset, matchQuotaRows } from "@/shared/services/smartQuota.js";
@@ -305,6 +305,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       }
     }
     let decision;
+    let runwayPeers;
     let peers = availableConnections;
     if (balanceImageLoad) {
       decision = { selected: availableConnections[0], reason: "image-load-balanced" };
@@ -318,6 +319,9 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         ? getRecommendedConnection(leastShared, now, model, providerId) : null;
       decision = { selected: pinned || recommended || leastShared[0], reason: pinned ? "session-pinned" : "session-assigned" };
       const strategy = settings.providerStrategies?.[providerId]?.fallbackStrategy || settings.fallbackStrategy;
+      if (providerId==='codex' && !pinned && persistentKey && chatRequest && settings.smartQuotaUse===true && strategy!=='round-robin') {
+        runwayPeers=candidates;
+      }
       if (!pinned && persistentKey && chatRequest && settings.groupSessions?.[providerId] === true && strategy !== 'round-robin') {
         const counts = new Map();
         for (const pin of sessionPins.values()) if (pin.provider===providerId && pin.expiresAt>now) {
@@ -332,9 +336,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     } else {
       decision = selectQuotaAccount(availableConnections, providerId, model, settings);
     }
-    const connection = chatRequest && !preferred && !pinned && !balanceImageLoad && decision.reason !== 'round-robin'
+    const selected = chatRequest && !preferred && !pinned && !balanceImageLoad && decision.reason !== 'round-robin'
       ? breakLatencyTie(decision.selected, peers, providerId, model, requestedModel, sessionLoad.active, now)
       : decision.selected;
+    const connection=runwayPeers ? preferRunway(selected,runwayPeers,model,now) : selected;
+    if (connection!==selected) decision.reason='session-quota-forecast';
     if (decision.nextUseCount !== undefined) {
       await updateProviderConnection(connection.id, {
         lastUsedAt: new Date().toISOString(),

@@ -14,6 +14,18 @@ const at = minutes => new Date(now + minutes * 60000).toISOString();
 const snapshot = (minutes,remainingPercentage) => ({fetchedAt:at(minutes),quotas:['session','weekly'].map(key=>({key,remainingPercentage,resetAt:at(90)}))});
 const a = {id:'a',provider:'codex',smartQuotaSnapshot:snapshot(0,40)};
 const b = {...a,id:'b'};
+it('avoids near depletion only with a fresh, same-priority, model-matched alternative',async()=>{
+  const {preferRunway}=await import('@/shared/services/routerHealth.js');
+  const risk={...a,quotaEst:{session:now+3600000}};
+  const pick=(alt,base=risk)=>preferRunway(base,[base,alt],'test',now);
+  expect(pick(b)).toBe(b);
+  expect(pick({...b,priority:2})).toBe(risk);
+  expect(pick({...b,smartQuotaSnapshot:snapshot(-11,80)})).toBe(risk);
+  expect(pick({...b,smartQuotaSnapshot:snapshot(0,5)})).toBe(risk);
+  expect(pick({...b,quotaEst:risk.quotaEst})).toBe(risk);
+  expect(pick(b,{...a,quotaEst:{spark_session:now+10000}}).id).toBe('a');
+  expect(pick(b,{...a,quotaEst:{session:now+3600001}}).id).toBe('a');
+});
 it('keeps models separate, ignores cancellations, halves and recovers only within the configured cap',()=>{
   const record = status=>observeAttempt('codex','test','overload',{status,ms:900},now);
   record(499); record(429); record(503);

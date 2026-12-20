@@ -82,5 +82,19 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   await middle({prompt_tokens:10000,cached_tokens:6000},body);
   expect(events('drop')).toHaveLength(before);
   expect(adapter.get('SELECT sum(drops) n FROM codexHours').n).toBe(before);
+  const stamp=Date.now();
+  for(const [i,c] of accounts.entries()) Object.assign(c,{provider:'codex',priority:1,smartQuotaSnapshot:{fetchedAt:new Date(stamp).toISOString(),
+    quotas:['session','weekly'].map(key=>({key,remainingPercentage:i?45:95,resetAt:new Date(stamp+7200000).toISOString()}))}});
+  const routeSession=async sessionId=>{
+    const creds=await getProviderCredentials('codex',null,'test',{sessionId,stableSession:true,openCodeSession:true,reserveChatSlot:true,settings:{smartQuotaUse:true}});
+    creds.releaseChatSlot();return creds.connectionId;
+  };
+  const pins=globalThis[Symbol.for('9router.sessionAccountPins')];
+  pins.clear();
+  expect(await routeSession('previous')).toBe('first');
+  accounts[0].quotaEst={session:stamp+600000};
+  pins.clear();
+  expect(await routeSession('new')).toBe('second');
+  expect(await routeSession('previous')).toBe('first');
   db.close();
 });
