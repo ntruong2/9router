@@ -527,7 +527,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
 
   // Provider returned error
   if (!providerResponse.ok) {
-    const { statusCode, message, resetsAtMs } = await parseUpstreamError(providerResponse, executor)
+    const { statusCode, message, resetsAtMs, limitKind } = await parseUpstreamError(providerResponse, executor)
       .finally(() => pending?.finish(true));
     appendRequestLog({ model, provider, connectionId, status: `FAILED ${statusCode}` }).catch(() => { });
     saveRequestDetail(buildRequestDetail({
@@ -547,7 +547,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       log.errorLine(reqTag, "✗", `ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`);
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
-    return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
+    const failure = createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
+    if (limitKind) failure.limitKind=limitKind;
+    return failure;
   }
 
   if (timing?.onSessionUsage) {

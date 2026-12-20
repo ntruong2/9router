@@ -5,7 +5,7 @@ import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
-import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
+import { recoverCodexRateLimitLocks, refreshCodexAfter429 } from "./codexQuotaRecovery.js";
 import { recoverClaudeRateLimitLocks, isClaudeUsageAvailable } from "./claudeQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
@@ -30,9 +30,9 @@ const sessionPins = globalThis[Symbol.for("9router.sessionAccountPins")] ||= cre
 const sessionLoad = globalThis[Symbol.for("9router.sessionLoad")] ||= createSessionLoadState();
 const imageLoad = globalThis[Symbol.for("9router.imageLoad")] ||= createImageLoadState();
 
-export async function clearProviderSessionPin(provider, sessionId, connectionId = null, persistent = false, status) {
+export async function clearProviderSessionPin(provider, sessionId, connectionId = null, persistent = false, status, limitKind) {
   clearSessionPin(sessionPins, resolveProviderId(provider), sessionId, connectionId);
-  if (persistent) await releasePin(pinKey(resolveProviderId(provider),sessionId),connectionId,status)
+  if (persistent) await releasePin(pinKey(resolveProviderId(provider),sessionId),connectionId,status,limitKind)
     .catch(() => log.warn('AUTH','Could not release stored session'));
 }
 
@@ -457,7 +457,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
   const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
 
-  await updateProviderConnection(connectionId, {
+  const lockedConnection = await updateProviderConnection(connectionId, {
     ...lockUpdate,
     testStatus: "unavailable",
     lastError: reason,
@@ -466,6 +466,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     backoffLevel: newBackoffLevel ?? backoffLevel
   });
 
+  if (status===429 && provider==='codex') void refreshCodexAfter429(lockedConnection);
   const lockKey = Object.keys(lockUpdate)[0];
   const connName = conn?.displayName || conn?.name || conn?.email || connectionId.slice(0, 8);
   log.warn("AUTH", `${connName} locked ${lockKey} for ${Math.round(cooldownMs / 1000)}s [${status}]`);

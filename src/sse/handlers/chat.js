@@ -545,7 +545,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       )).shouldFallback;
 
     if (shouldFallback) {
-      if (provider === "codex" && sessionId) await clearProviderSessionPin(provider, sessionId, credentials.connectionId, !!credentials.onSessionUsage, result.status);
+      if (provider === "codex" && sessionId) await clearProviderSessionPin(provider, sessionId, credentials.connectionId, !!credentials.onSessionUsage, result.status, result.limitKind);
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;

@@ -70,9 +70,10 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   const {releasePin}=await import('@/lib/db/repos/sessionPins.js');
   const one=await savePin('secret','codex','first',Date.now());
   const middle=await savePin('secret','codex','first',Date.now());
-  await releasePin('secret','first',429);
+  await releasePin('secret','first',429,'rate');
   const last=await savePin('secret','codex','second',Date.now(),{compact:true});
   expect(events('switch').at(-1).reason).toBe('HTTP 429');
+  expect(events('switch').at(-1).limitKind).toBe('rate');
   expect(events('switch').some(e=>e.reason==='unknown')).toBe(true);
   await last({prompt_tokens:10000,cached_tokens:3000},body);
   await one({prompt_tokens:10000,cached_tokens:9000},body);

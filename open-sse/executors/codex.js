@@ -532,10 +532,14 @@ export class CodexExecutor extends BaseExecutor {
 
   // Parse Codex usage_limit_reached to extract precise resetsAtMs; fallback to default otherwise
   parseError(response, bodyText) {
+    let limitKind = response.status === 429 ? 'unknown' : null;
     if (response.status === 429 && bodyText) {
       try {
         const json = JSON.parse(bodyText);
         const err = json?.error;
+        const codes = [err?.type, err?.code];
+        if (codes.some(code => ['usage_limit_reached','insufficient_quota','quota_exceeded'].includes(code))) limitKind='quota';
+        else if (codes.some(code => ['rate_limit_error','rate_limit_exceeded'].includes(code))) limitKind='rate';
         if (err?.type === "usage_limit_reached") {
           const now = Date.now();
           let resetsAtMs = null;
@@ -547,12 +551,13 @@ export class CodexExecutor extends BaseExecutor {
             resetsAtMs = now + err.resets_in_seconds * 1000;
           }
           if (resetsAtMs) {
-            return { status: 429, message: err.message || bodyText, resetsAtMs };
+            return { status: 429, message: err.message || bodyText, resetsAtMs, limitKind };
           }
         }
       } catch { /* fall through to default */ }
     }
-    return super.parseError(response, bodyText);
+    const result=super.parseError(response, bodyText);
+    return limitKind ? {...result,limitKind} : result;
   }
 
   /**

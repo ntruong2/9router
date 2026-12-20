@@ -28,7 +28,8 @@ export function recordSwitch(db,key,pin,to,at,reason) {
   const status=pin.releaseStatus;
   const label=Number.isInteger(status) && status>=400 && status<=599 ? `HTTP ${status}` :
     ['inactive','attempted','model-cooldown','model-disabled'].includes(reason) ? reason : 'unknown';
-  event(db,key,pin.started,pin.turn,'switch',at,{from:account(pin.connectionId),to:account(to),reason:label});
+  event(db,key,pin.started,pin.turn,'switch',at,{from:account(pin.connectionId),to:account(to),reason:label,
+    ...(status===429 && {limitKind:pin.limitKind||'unknown'})});
 }
 
 export function reconcileDrops(db,key,started,samples,sample) {

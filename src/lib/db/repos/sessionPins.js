@@ -22,12 +22,13 @@ export async function readPin(key, now) {
   return pin?.expiresAt > now && !pin.released ? pin.connectionId : null;
 }
 
-export async function releasePin(key, connectionId, status) {
+export async function releasePin(key, connectionId, status, limitKind) {
   const db = await getAdapter();
   db.transaction(() => {
     const pin = read(db,key);
     if (pin && (!connectionId || pin.connectionId === connectionId)) {
-      write(db,key,{...pin,released:true,releaseStatus:Number.isInteger(status)?status:null});
+      write(db,key,{...pin,released:true,releaseStatus:Number.isInteger(status)?status:null,
+        limitKind:['quota','rate'].includes(limitKind)?limitKind:'unknown'});
     }
   });
 }
@@ -86,6 +87,7 @@ export async function savePin(key, provider, connectionId, now, {compact=false,r
       capture(db,()=>recordSwitch(db,key,pin,connectionId,now,reason));
     }
     delete pin.releaseStatus;
+    delete pin.limitKind;
     write(db,key,{...pin,released:false,connectionId,updated:now,expiresAt:now+SESSION_ACCOUNT_PIN_TTL_MS});
     // INSERT OR REPLACE gives the latest assignment the newest rowid.
     if (!prev) db.run('DELETE FROM kv WHERE scope=? AND rowid IN (SELECT rowid FROM kv WHERE scope=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',[scope,scope,MAX_SESSION_PINS]);

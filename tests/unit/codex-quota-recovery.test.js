@@ -79,6 +79,14 @@ beforeEach(() => {
 });
 
 describe("Codex usage lock recovery", () => {
+  it('shares the 180s budget with recovery and saves quota without unlocking on immediate 429 checks',async()=>{
+    const locked=lockedConnection();
+    mocks.getCodexUsage.mockResolvedValue({limitReached:false,quotas:{session:{remaining:75,total:100,used:25}}});
+    const {refreshCodexAfter429,recoverCodexRateLimitLocks}=await import('@/sse/services/codexQuotaRecovery.js');
+    await Promise.all([refreshCodexAfter429(locked),refreshCodexAfter429(locked),recoverCodexRateLimitLocks('codex',MODEL,[locked])]);
+    expect(mocks.getCodexUsage).toHaveBeenCalledTimes(1);
+    expect(mocks.updateProviderConnection).toHaveBeenCalledWith(locked.id,{smartQuotaSnapshot:{fetchedAt:expect.any(String),quotas:[{key:'session',remainingPercentage:75,resetAt:null}]}});
+  });
   it("clears a stale lock when upstream reports the limit is gone", async () => {
     const locked = lockedConnection();
     mocks.getProviderConnections.mockResolvedValue([locked]);

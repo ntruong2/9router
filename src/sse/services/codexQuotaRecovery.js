@@ -15,6 +15,7 @@ import { isModelLockActive, buildClearModelLocksUpdate } from "open-sse/services
 import { getCodexUsage } from "open-sse/services/usage.js";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import * as log from "../utils/logger.js";
+import { buildQuotaSnapshot } from '@/shared/services/smartQuota.js';
 
 // A genuinely limited account keeps failing requests, so cap the probes at one
 // usage read per connection every 3 min instead of adding one GET per request.
@@ -31,7 +32,12 @@ function buildProxyOptions(config) {
   };
 }
 
-async function probeConnection(conn) {
+const inFlight=new Set();
+async function probeConnection(conn, refreshOnly=false) {
+  const now=Date.now();
+  if (inFlight.has(conn.id) || now-(probeTimes.get(conn.id)??-Infinity)<PROBE_TTL_MS) return false;
+  probeTimes.set(conn.id,now);
+  inFlight.add(conn.id);
   let connection = conn;
   try {
     const proxyConfig = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
@@ -45,7 +51,12 @@ async function probeConnection(conn) {
     }
     if (!connection.accessToken) return false;
 
+    const fetchedAt=new Date().toISOString();
     const usage = await getCodexUsage(connection.accessToken, proxyOptions);
+    const smartQuotaSnapshot=!usage?.message && buildQuotaSnapshot(usage?.quotas,fetchedAt);
+    if (smartQuotaSnapshot) await updateProviderConnection(connection.id,{smartQuotaSnapshot});
+    // A nonempty balance cannot disprove a fresh requests-per-minute rejection.
+    if (refreshOnly) return false;
     // A non-OK usage response carries a message, not limitReached. Treat any
     // answer other than an explicit "not limited" as a reason to keep the lock.
     if (usage?.limitReached !== false) return false;
@@ -59,7 +70,14 @@ async function probeConnection(conn) {
   } catch (error) {
     log.debug("AUTH", `codex | usage recovery probe failed: ${error.message}`);
     return false;
+  } finally {
+    inFlight.delete(conn.id);
   }
+}
+
+export async function refreshCodexAfter429(conn) {
+  if (conn?.provider!=='codex' || !conn.id || conn.isActive===false) return false;
+  return probeConnection(conn,true);
 }
 
 /**
@@ -85,9 +103,6 @@ export async function recoverCodexRateLimitLocks(providerId, model, activeConnec
 
     let recovered = false;
     for (const conn of locked) {
-      if (now - (probeTimes.get(conn.id) || 0) < PROBE_TTL_MS) continue;
-      // Claim the slot before awaiting so concurrent requests share one probe.
-      probeTimes.set(conn.id, now);
       if (await probeConnection(conn)) recovered = true;
     }
     return recovered;
