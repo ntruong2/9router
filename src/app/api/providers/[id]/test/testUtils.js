@@ -12,6 +12,7 @@ import { createKimiApiKeyProbe, isKimiApiKeyAccepted } from "open-sse/services/k
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
 import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
+import { hasChatGptPlanScope } from "open-sse/config/chatgpt.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
   NOUS_CHAT_COMPLETIONS_URL,
@@ -41,6 +42,7 @@ import { getWebLoginConfig } from "open-sse/services/webLoginConfig.js";
 // OAuth provider test endpoints
 const OAUTH_TEST_CONFIG = {
   claude: { checkExpiry: true, refreshable: true },
+  chatgpt: { checkExpiry: true, refreshable: true },
   codex: {
     url: "https://chatgpt.com/backend-api/codex/responses",
     method: "POST",
@@ -328,6 +330,7 @@ async function refreshOAuthToken(connection) {
     }
 
     if (
+      provider === "chatgpt" ||
       provider === "codex" ||
       provider === "google-ai-plan" ||
       provider === "grok-cli" ||
@@ -433,7 +436,7 @@ async function testOAuthConnection(connection, effectiveProxy = null) {
   const tokenExpired = isTokenExpired(connection);
   if (config.refreshable && tokenExpired && connection.refreshToken) {
     const tokens = await refreshOAuthToken(connection);
-    if (tokens) {
+    if (tokens && (connection.provider !== "chatgpt" || tokens.accessToken)) {
       accessToken = config.useApiKey ? (tokens.apiKey || tokens.accessToken) : tokens.accessToken;
       refreshed = true;
       newTokens = tokens;
@@ -443,6 +446,13 @@ async function testOAuthConnection(connection, effectiveProxy = null) {
   }
 
   if (config.checkExpiry) {
+    if (connection.provider === "chatgpt") {
+      // Match the executor's permission check without spending plan quota on inference.
+      const metadata = newTokens?.providerSpecificData ?? connection.providerSpecificData;
+      if (!hasChatGptPlanScope(metadata?.scopes)) {
+        return { valid: false, error: "ChatGPT plan access not granted. Reconnect to grant access.", refreshed, newTokens };
+      }
+    }
     if (refreshed) return { valid: true, error: null, refreshed, newTokens };
     if (tokenExpired) return { valid: false, error: "Token expired", refreshed: false };
     return { valid: true, error: null, refreshed: false, newTokens: null };
