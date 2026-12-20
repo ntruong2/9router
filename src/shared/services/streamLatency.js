@@ -1,4 +1,4 @@
-import { getConnectionQuotaHealth, matchQuotaRows } from './smartQuota.js';
+import { getConnectionQuotaHealth, matchQuotaRows, resetPriority } from './smartQuota.js';
 
 const history = new Map();
 const windowMs = 15 * 60_000;
@@ -18,11 +18,21 @@ export function recordLatency(provider, model, id, ms, now = Date.now()) {
 function average(provider, model, id, now) {
   const samples = history.get(key(provider, model, id));
   if (!samples || samples.length < 3 || now - samples.at(-3).now >= windowMs) return null;
-  let sum = 0, count = 0;
+  const recent = [];
   for (const sample of samples) {
-    if (now - sample.now < windowMs) { sum += sample.ms; count++; }
+    if (now - sample.now < windowMs) recent.push(sample.ms);
   }
-  return sum / count;
+  recent.sort((a,b)=>a-b);
+  return recent[Math.floor((recent.length-1)/2)];
+}
+
+export function slowAccounts(now = Date.now()) {
+  const ids = new Set();
+  for (const k of history.keys()) {
+    const [provider,model,id] = JSON.parse(k);
+    if (average(provider,model,id,now) >= 10000) ids.add(id);
+  }
+  return ids;
 }
 
 // Compare only peers of the winner chosen by the existing routing policy.
@@ -35,7 +45,7 @@ export function breakLatencyTie(selected, candidates, provider, model, requested
     const health = getConnectionQuotaHealth(rows.length ? {
       ...connection, smartQuotaSnapshot: { ...connection.smartQuotaSnapshot, quotas: rows },
     } : connection, now);
-    return `${!!rows.length}:${health.eligible}:${health.stale}:${health.score}`;
+    return `${!!rows.length}:${health.eligible}:${health.stale}:${resetPriority(rows,now)}:${health.score}`;
   };
   let winner = selected, baseline;
   for (const other of candidates) {

@@ -67,6 +67,12 @@ export const EMPTY_PEEK_DEADLINE_MS = envMs("EMPTY_PEEK_DEADLINE_MS", 45 * 1000)
 
 // Fetch connect timeout: abort if upstream doesn't return response headers within this duration
 export const FETCH_CONNECT_TIMEOUT_MS = envMs("FETCH_CONNECT_TIMEOUT_MS", 60 * 1000);
+export function headerTimeout(explicit, body, length) {
+  if (explicit || process.env.FETCH_CONNECT_TIMEOUT_MS) return explicit || FETCH_CONNECT_TIMEOUT_MS;
+  const effort = body?.reasoning?.effort ?? body?.reasoning_effort;
+  return FETCH_CONNECT_TIMEOUT_MS * (length >= 1024 * 1024 || ['high','xhigh','max'].includes(effort) ? 2 : 1);
+}
+export const FAILED_CONNECT_CODES = new Set(['ENOTFOUND','ECONNREFUSED','UND_ERR_CONNECT_TIMEOUT']);
 
 // MiniMax Code gateways can delay headers until generation has finished.
 export const MINIMAX_CODE_RESPONSE_HEADERS_TIMEOUT_MS = envMs(

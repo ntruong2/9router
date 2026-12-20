@@ -69,7 +69,7 @@ export function selectConnectionsNeedingRefresh(connections, nowMs = Date.now())
       out.push(conn);
     }
   }
-  return out;
+  return out.sort((a,b) => getCredentialExpiryMs(a) - getCredentialExpiryMs(b));
 }
 
 async function loadActiveConnections() {

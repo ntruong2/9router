@@ -1,4 +1,4 @@
-import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import { HTTP_STATUS, RETRY_CONFIG, DEFAULT_RETRY_CONFIG, resolveRetryEntry, headerTimeout, FAILED_CONNECT_CODES } from "../config/runtimeConfig.js";
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
@@ -141,16 +141,19 @@ export class BaseExecutor {
         if (local) return { response: local, url, headers, transformedBody };
       }
 
-      // Abort if upstream doesn't return response headers within connection timeout
+      // Start loading undici before serialization. No socket or probe is sent here.
+      if (!directFetch && !proxyOptions?.connectionProxyEnabled && !forceFreshSocketByUrl[urlIndex]) {
+        proxyAwareFetch.prepareDirect?.();
+      }
+      const bodyStr = JSON.stringify(transformedBody);
       const connectCtrl = new AbortController();
-      const timeoutMs = this.config?.timeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+      const timeoutMs = headerTimeout(this.config?.timeoutMs, transformedBody, bodyStr.length);
       const connectTimer = setTimeout(() => {
         connectCtrl.abort(new Error(`Upstream did not send response headers within ${timeoutMs} ms`));
       }, timeoutMs);
       const mergedSignal = signal ? AbortSignal.any([signal, connectCtrl.signal]) : connectCtrl.signal;
 
       try {
-        const bodyStr = JSON.stringify(transformedBody);
         const fetchT0 = Date.now();
         dbg("FETCH", `${this.provider.toUpperCase()} → ${url} | body=${bodyStr.length}B | connectTimeout=${timeoutMs}ms`);
         const effectiveProxyOptions = forceFreshSocketByUrl[urlIndex]
@@ -201,7 +204,9 @@ export class BaseExecutor {
 
         // Map network/fetch exceptions to 502 retry config; force a fresh socket on retry
         // so a silently-dropped keep-alive socket is never reused from the pool.
-        if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`)) {
+        if (signal?.aborted) throw error;
+        const skipDeadHost = urlIndex + 1 < fallbackCount && FAILED_CONNECT_CODES.has(error.cause?.code ?? error.code);
+        if (!skipDeadHost && await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`)) {
           forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;

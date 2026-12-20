@@ -332,6 +332,8 @@ export function getDirectDispatcher(insecure = false) {
   return getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAliveMaxTimeout);
 }
 
+proxyAwareFetch.prepareDirect = () => getDirectDispatcher().catch(() => {});
+
 /**
  * No-keep-alive retry dispatcher (`keepAliveTimeout: 1ms`) — guarantees a fresh
  * TCP/TLS connection after a poisoned pooled socket or a connect timeout.

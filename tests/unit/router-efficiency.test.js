@@ -1,8 +1,39 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { selectConnectionsNeedingRefresh } from '@/sse/services/backgroundTokenRefresh.js';
+import { recordLatency, slowAccounts } from '@/shared/services/streamLatency.js';
+import { headerTimeout, FETCH_CONNECT_TIMEOUT_MS } from '../../open-sse/config/runtimeConfig.js';
+import BaseExecutor from '../../open-sse/executors/base.js';
+import { proxyAwareFetch } from '../../open-sse/utils/proxyFetch.js';
+vi.mock('../../open-sse/utils/proxyFetch.js',()=>({proxyAwareFetch:Object.assign(vi.fn(),{prepareDirect:vi.fn()})}));
 import { selectQuotaAccount } from '@/shared/services/smartQuotaDecision.js';
 
 const now = Date.now();
 const at = minutes => new Date(now + minutes * 60000).toISOString();
+it('refreshes nearest expiry first',()=>{
+  const rows=[15,1].map(m=>({provider:'codex',authType:'oauth',refreshToken:'fake',expiresAt:at(m)}));
+  expect(selectConnectionsNeedingRefresh(rows,now)[0]).toBe(rows[1]);
+});
+it('requires sustained slowness and ages samples out',()=>{
+  const sample=()=>recordLatency('codex','test','a',12000,now);
+  sample();
+  expect(slowAccounts(now).size).toBe(0);
+  sample(); sample();
+  expect(slowAccounts(now).has('a')).toBe(true);
+  expect(slowAccounts(now+900000).size).toBe(0);
+});
+it('extends large and reasoning header budgets unless explicitly set',()=>{
+  expect(headerTimeout(0,{},2000000)).toBeGreaterThan(FETCH_CONNECT_TIMEOUT_MS);
+  expect(headerTimeout(0,{reasoning:{effort:'high'}},20)).toBeGreaterThan(FETCH_CONNECT_TIMEOUT_MS);
+  expect(headerTimeout(123,{},2000000)).toBe(123);
+});
+it('prepares dispatcher, skips dead host and never retries an accepted stream',async()=>{
+  const worker=new BaseExecutor('test',{baseUrls:['https://a.invalid','https://b.invalid'],retry:{502:{attempts:1,delayMs:1}}});
+  proxyAwareFetch.mockRejectedValueOnce(Object.assign(new Error('dns'),{code:'ENOTFOUND'})).mockResolvedValueOnce(new Response('data: first'));
+  const {response}=await worker.execute({model:'test',body:{},credentials:{},stream:true});
+  expect(await response.text()).toBe('data: first');
+  expect(proxyAwareFetch.mock.calls.map(c=>c[0])).toEqual(worker.getBaseUrls());
+  expect(proxyAwareFetch.prepareDirect).toHaveBeenCalledBefore(proxyAwareFetch);
+});
 function account(id, remaining, minutes, weekly = 95) {
   return {id,provider:'codex',smartQuotaSnapshot:{fetchedAt:at(-1),quotas:[
     {key:'session',remainingPercentage:remaining,resetAt:at(minutes)},
