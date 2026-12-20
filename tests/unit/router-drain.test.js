@@ -2,6 +2,19 @@ import {it,expect} from 'vitest';
 import {createRequire} from 'node:module';
 import http from 'node:http';
 import {once, EventEmitter} from 'node:events';
+import {spawnSync} from 'node:child_process';
+
+it('keeps SQLite writable after SIGTERM while HTTP drains',()=>{
+  const child=spawnSync(process.execPath,['--input-type=module','-e',`
+    import {createNodeSqliteAdapter} from '../src/lib/db/adapters/nodeSqliteAdapter.js';
+    const db=await createNodeSqliteAdapter(':memory:');
+    globalThis[Symbol.for('9router.httpState')]={draining:true};
+    process.emit('SIGTERM');
+    db.run('CREATE TABLE finalUsage(id INTEGER)');
+    console.log('writable');
+  `],{encoding:'utf8',timeout:5000});
+  expect(child.stdout,child.stderr).toContain('writable');
+});
 
 it('marks draining before close and lets an accepted stream finish on localhost',async()=>{
   const create=http.createServer;

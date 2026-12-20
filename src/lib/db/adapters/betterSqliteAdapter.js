@@ -34,9 +34,7 @@ export function createBetterSqliteAdapter(filePath) {
 
   // Ensure WAL is flushed and -wal/-shm files removed on shutdown
   const onShutdown = () => gracefulClose();
-  process.once("beforeExit", onShutdown);
-  process.once("SIGINT", () => { onShutdown(); process.exit(0); });
-  process.once("SIGTERM", () => { onShutdown(); process.exit(0); });
+  registerShutdown(onShutdown);
 
   return {
     driver: "better-sqlite3",
@@ -53,3 +51,4 @@ export function createBetterSqliteAdapter(filePath) {
     raw: db,
   };
 }
+import { registerShutdown } from './shutdown.js';

@@ -31,6 +31,9 @@ it('consolidates only known healthy accounts with matching quotas and room for a
   expect(pick(a)).toBe(b);
   for (let i=0;i<3;i++) observeAttempt('codex','test','a',{status:200,ms:900},now);
   expect(pick(a)).toBe(a);
+  const near=snapshot(0,40);
+  near.quotas[0].resetAt=at(10);
+  expect(pick({...a,smartQuotaSnapshot:near})).toBe(b);
   expect(pick(a,2)).toBe(b);
   expect(pick({...a,priority:2})).toBe(b);
   expect(pick({...a,smartQuotaSnapshot:snapshot(0,5)})).toBe(b);

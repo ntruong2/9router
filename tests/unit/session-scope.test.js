@@ -42,8 +42,15 @@ it('releases capacity immediately on abort even if upstream cancel is pending', 
   const read = wrapped.body.getReader().read();
   await Promise.resolve();
   controller.abort();
-  try { expect(release).toHaveBeenCalledWith({error:true}); } finally { finish(); await read; }
+  try { expect(release).toHaveBeenCalledWith({error:false,cancelled:true}); } finally { finish(); await read; }
   expect(release).toHaveBeenCalledTimes(1);
+});
+
+it('distinguishes consumer cancellation without a request abort from upstream failure',async()=>{
+  const release=vi.fn();
+  const response=new Response(new ReadableStream(),{headers:{'content-type':'text/event-stream'}});
+  await releaseAfterEventStream(response,release).body.cancel();
+  expect(release).toHaveBeenCalledWith({error:false,cancelled:true});
 });
 
 it('does not start another attempt or cool down an account after client disconnect', async () => {

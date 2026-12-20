@@ -63,7 +63,7 @@ export function chooseShared(candidates,baseline,counts,model,requestedModel,now
   for (const c of candidates) {
     if (counts.get(c.id)!==1 || (c.priority||999)!==(baseline.priority||999)) continue;
     const {rows,health,reset} = quota(c,model,now);
-    if (!health.eligible || health.remainingPercentage<=10 || reset<target.reset || rows.length<2 ||
+    if (!health.eligible || health.remainingPercentage<=10 || reset!==target.reset || rows.length<2 ||
         rows.some(row=>c.quotaEst?.[row.key]<=now+3600000)) continue;
     const score = reliability(c,requestedModel,now,model);
     if (score>top) { best=c; top=score; }

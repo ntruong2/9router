@@ -44,9 +44,7 @@ export async function createNodeSqliteAdapter(filePath) {
     try { db.close(); } catch {}
   }
   const onShutdown = () => gracefulClose();
-  process.once("beforeExit", onShutdown);
-  process.once("SIGINT", () => { onShutdown(); process.exit(0); });
-  process.once("SIGTERM", () => { onShutdown(); process.exit(0); });
+  registerShutdown(onShutdown);
 
   return {
     driver: "node:sqlite",
@@ -82,3 +80,4 @@ export async function createNodeSqliteAdapter(filePath) {
     raw: db,
   };
 }
+import { registerShutdown } from './shutdown.js';

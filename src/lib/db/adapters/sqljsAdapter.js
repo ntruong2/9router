@@ -108,6 +108,7 @@ export async function createSqlJsAdapter(filePath) {
   // Flush on shutdown
   const flush = () => { if (dirty) try { persist(); } catch {} };
   process.on("beforeExit", flush);
+  process.once('exit', flush);
   process.on("SIGINT", flush);
   process.on("SIGTERM", flush);
 

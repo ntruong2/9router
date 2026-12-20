@@ -31,9 +31,7 @@ export async function createBunSqliteAdapter(filePath) {
     try { db.close(); } catch {}
   }
   const onShutdown = () => gracefulClose();
-  process.once("beforeExit", onShutdown);
-  process.once("SIGINT", () => { onShutdown(); process.exit(0); });
-  process.once("SIGTERM", () => { onShutdown(); process.exit(0); });
+  registerShutdown(onShutdown);
 
   return {
     driver: "bun:sqlite",
@@ -61,3 +59,4 @@ export async function createBunSqliteAdapter(filePath) {
     raw: db,
   };
 }
+import { registerShutdown } from './shutdown.js';

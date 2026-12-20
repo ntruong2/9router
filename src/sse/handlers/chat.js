@@ -497,7 +497,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
       const contentType = result.response?.headers?.get("content-type") || "";
       if (contentType.includes("text/event-stream")) {
-        return releaseAfterEventStream(result.response, ({ error = false } = {}) => {
+        return releaseAfterEventStream(result.response, ({ error = false, cancelled = false } = {}) => {
+          if (cancelled || request?.signal?.aborted) return credentials.releaseChatSlot?.();
           const failed = error || !!timing.streamFailed;
           credentials.releaseChatSlot?.({ error: failed });
           if (!request?.signal?.aborted) credentials.reportOutcome?.(failed ? 502 : 200);

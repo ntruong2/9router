@@ -117,14 +117,14 @@ export function releaseAfterEventStream(response, release, signal) {
   }
   const reader = response.body.getReader();
   let finished = false;
-  const finish = (error = false) => {
+  const finish = (error = false, cancelled = false) => {
     if (finished) return;
     finished = true;
     signal?.removeEventListener("abort", abort);
-    release({ error });
+    release(cancelled ? {error:false,cancelled:true} : {error});
   };
   const cancel = (reason) => {
-    finish(true);
+    finish(false,true);
     return reader.cancel(reason);
   };
   const abort = () => { cancel(signal.reason).catch(() => {}); };
