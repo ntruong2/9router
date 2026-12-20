@@ -13,6 +13,13 @@ const adapter={transaction:fn=>fn(),...Object.fromEntries(['all','get','run'].ma
 it('pins OpenCode across restart, switches once on exclusion and expires inactive sessions',async()=>{
   const select=async(sessionId,exclude=null,settings={})=>getProviderCredentials('codex',exclude,'test',{sessionId,openCodeSession:true,stableSession:true,settings});
   const first=await select('api:scope:private');
+  const reserve=()=>getProviderCredentials('codex',null,'test',{sessionId:'compact',openCodeSession:true,settings:{adaptiveConcurrency:{codex:true}},reserveChatSlot:true});
+  const x=await reserve(), y=await reserve();
+  expect(y.connectionId).toBe(x.connectionId);
+  const waiting=await reserve();
+  expect(waiting.waitForChatSlot).toBeTypeOf('function');
+  x.releaseChatSlot(); y.releaseChatSlot();
+  await clearProviderSessionPin('codex','compact');
   expect(first.connectionId).toBe('first');
   expect(db.prepare('SELECT count(*) AS n FROM kv').get().n).toBe(1);
   expect(db.prepare('SELECT key FROM kv').get().key).not.toContain('private');

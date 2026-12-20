@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { appendQuotaHistory } from "../../../shared/services/smartQuota.js";
+import { quotaEstimates } from '../../../shared/services/routerHealth.js';
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -300,6 +301,7 @@ export async function updateProviderConnection(id, data, { expectedRefreshToken 
     } else if (normalized.smartQuotaSnapshot) {
       const history = existing.smartQuotaHistory || (existing.smartQuotaSnapshot ? [existing.smartQuotaSnapshot] : []);
       merged.smartQuotaHistory = appendQuotaHistory(history, normalized.smartQuotaSnapshot);
+      merged.quotaEst = quotaEstimates(merged.smartQuotaHistory);
     }
     upsert(db, merged);
     if (data.priority !== undefined) reorderInTx(db, existing.provider);

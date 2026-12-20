@@ -286,8 +286,6 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
       const comboStickyLimit = chatSettings.comboStickyRoundRobinLimit;
       const comboCfg = comboStrategies[modelStr] || {};
-      const nestedSession = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
-      const nestedSessionId = nestedSession?.sessionId || null;
       log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
       return handleComboChat({
         body,
@@ -303,7 +301,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         comboName: modelStr,
         comboStrategy,
         comboStickyLimit,
-        sessionId: nestedSessionId,
+        sessionId,
         smartPolicy: comboCfg.smartPolicy || "smart",
         sessionSticky: comboCfg.sessionSticky !== false,
         confidenceThreshold: typeof comboCfg.confidenceThreshold === "number" ? comboCfg.confidenceThreshold : 0.8,
@@ -486,6 +484,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
     }).catch((error) => {
       credentials.releaseChatSlot?.({ error: true });
+      if (!request?.signal?.aborted) credentials.reportOutcome?.(502);
       if (!request?.signal?.aborted) recordAttempt(false, excludeConnectionIds.size > 0);
       throw error;
     });
@@ -501,16 +500,19 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         return releaseAfterEventStream(result.response, ({ error = false } = {}) => {
           const failed = error || !!timing.streamFailed;
           credentials.releaseChatSlot?.({ error: failed });
+          if (!request?.signal?.aborted) credentials.reportOutcome?.(failed ? 502 : 200);
           if (!request?.signal?.aborted) recordAttempt(!failed, retry);
         }, request?.signal);
       }
       credentials.releaseChatSlot?.();
+      if (!request?.signal?.aborted) credentials.reportOutcome?.(200);
       if (!request?.signal?.aborted) recordAttempt(true, retry);
       return result.response;
     }
     credentials.releaseChatSlot?.({ error: true });
 
     if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
+    credentials.reportOutcome?.(result.status || 502);
     recordAttempt(false, retry);
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,

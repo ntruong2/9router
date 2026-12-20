@@ -11,6 +11,7 @@ import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
 import { pinKey, readPin, savePin, releasePin } from '@/lib/db/repos/sessionPins.js';
 import { breakLatencyTie, recordLatency } from "@/shared/services/streamLatency.js";
+import { accountLimit, chooseShared, observeAttempt } from '@/shared/services/routerHealth.js';
 import { getPaidFallbackDecision } from "@/shared/services/fallbackPolicy.js";
 import { createSessionPinState, getPinnedConnectionId, pinConnection, clearSessionPin, isSessionPinEnabled, leastSharedConnections } from "@/shared/services/sessionAccountPin.js";
 import { getConnectionQuotaHealth, getRecommendedConnection, isDepletedUntilReset, matchQuotaRows } from "@/shared/services/smartQuota.js";
@@ -232,7 +233,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     // but a hard cap (queue, then 503) applies only when the provider has a configured limit.
     // An implicit default cap turned parallel agents and image batches into 503s.
     const chatRequest = options.reserveChatSlot === true;
-    const chatLimit = configuredLimit(settings.sessionMaxConcurrent, providerId) ?? Infinity;
+    const chatLimit = id => accountLimit(settings,providerId,id,now);
     const imageLimit = configuredLimit(settings.imageMaxConcurrent, providerId) ?? Infinity;
     const balanceLoad = chatRequest;
     const balanceImageLoad = options.reserveImageSlot === true;
@@ -293,8 +294,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       availableConnections = selectLeastLoadedImageConnections(imageLoad, candidates);
     }
     if (balanceLoad) {
-      const limit = chatLimit;
-      const hasCapacity = ({ id }) => getConnectionLoad(sessionLoad, id).activeRequests < limit;
+      const hasCapacity = ({ id }) => getConnectionLoad(sessionLoad, id).activeRequests < chatLimit(id);
       const target = preferred || pinned;
       availableConnections = target
         ? (hasCapacity(target) ? [target] : [])
@@ -317,6 +317,18 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const recommended = settings.smartQuotaUse === true
         ? getRecommendedConnection(leastShared, now, model, providerId) : null;
       decision = { selected: pinned || recommended || leastShared[0], reason: pinned ? "session-pinned" : "session-assigned" };
+      const strategy = settings.providerStrategies?.[providerId]?.fallbackStrategy || settings.fallbackStrategy;
+      if (!pinned && persistentKey && chatRequest && settings.groupSessions?.[providerId] === true && strategy !== 'round-robin') {
+        const counts = new Map();
+        for (const pin of sessionPins.values()) if (pin.provider===providerId && pin.expiresAt>now) {
+          counts.set(pin.connectionId,(counts.get(pin.connectionId)||0)+1);
+        }
+        const shared = chooseShared(candidates,decision.selected,counts,model,requestedModel,now);
+        if (shared !== decision.selected) {
+          decision = {selected:shared,reason:'session-shared'};
+          peers = [shared];
+        }
+      }
     } else {
       decision = selectQuotaAccount(availableConnections, providerId, model, settings);
     }
@@ -339,16 +351,18 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       catch { log.warn('AUTH','Could not persist session assignment'); }
     }
     const releaseChatSlot = balanceLoad
-      ? reserveConnectionLoad(sessionLoad, connection.id, { maxConcurrent: chatLimit, provider: providerId })
+      ? reserveConnectionLoad(sessionLoad, connection.id, { maxConcurrent: chatLimit(connection.id), provider: providerId })
       : undefined;
     const releaseImageSlot = balanceImageLoad
       ? reserveImageSlot(imageLoad, connection.id, { maxConcurrent: imageLimit })
       : undefined;
 
+    let firstText;
     return {
       releaseChatSlot,
+      reportOutcome: status => observeAttempt(providerId,requestedModel,connection.id,{status,ms:firstText}),
       onSessionUsage,
-      onStreamLatency: chatRequest ? ms => recordLatency(providerId, requestedModel, connection.id, ms) : undefined,
+      onStreamLatency: chatRequest ? ms => { firstText=ms; recordLatency(providerId, requestedModel, connection.id, ms); } : undefined,
       releaseImageSlot,
       authType: connection.authType,
       apiKey: connection.apiKey,
