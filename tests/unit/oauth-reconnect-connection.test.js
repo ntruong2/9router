@@ -85,6 +85,18 @@ async function seedExpired(provider, name, priority) {
 }
 
 describe("OAuth reconnect keeps the existing connection", () => {
+  it("keeps separate ChatGPT registrations with the same email", async () => {
+    const register = (clientId, chatgptAccountId) => db.createProviderConnection({
+      provider: "chatgpt", authType: "oauth", email: "same@example.org",
+      providerSpecificData: { clientId, subject: "same-user", chatgptAccountId },
+    });
+    const first = await register("oaiapp_first");
+    const second = await register("oaiapp_second");
+    expect(second.id).not.toBe(first.id);
+    expect((await register("oaiapp_first")).id).toBe(first.id);
+    const work = await register("oaiapp_first", "work");
+    expect((await register("oaiapp_first", "personal")).id).not.toBe(work.id);
+  });
   it("/exchange with reconnectConnectionId refreshes tokens in place", async () => {
     const old = await seedExpired("claude", "QUI21 - work", 3);
     const before = (await db.getProviderConnections({ provider: "claude" })).length;

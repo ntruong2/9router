@@ -24,7 +24,10 @@ it('persists only progress, rejects stale tabs, invalidates resumed attempts and
   expect(failed.items[0].status).toBe('failed');
   const retry = run('retry',failed.revision);
   rows.push({provider:'chatgpt',email:rows[0].email,providerSpecificData:{scopes:['chatgpt.tokens.use.direct']}});
-  expect(run('sync',retry.revision).items[0].status).toBe('done');
+  const next = run('start',retry.revision);
+  expect(next.items[0].status).toBe('done');
+  rows.push({...rows[2], email:rows[1].email});
+  expect(run('skip',next.revision).items[1].status).toBe('done');
   expect(db.get('SELECT value FROM kv').value).not.toMatch(/secret|example.org/);
   rows.push({...rows[2]});
   expect(importQueue(db,rows).options.find(x=>x.id==='a').linked).toBe(true);

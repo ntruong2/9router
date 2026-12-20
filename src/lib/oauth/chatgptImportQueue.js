@@ -51,8 +51,10 @@ export function importQueue(db, rows, command) {
   }
   if (command) {
     for (const item of queue.items) {
-      if (['done','skipped'].includes(item.status)) continue;
+      if (item.status === 'done') continue;
       const source = byId.get(item.id);
+      // A callback may have saved the connection just before another tab skipped it.
+      if (item.status === 'skipped' && !source?.linked) continue;
       if (!source) item.status = 'failed';
       else if (source.linked) {
         const matches = plans.filter(p => p.email?.trim().toLowerCase() === source.email.toLowerCase());

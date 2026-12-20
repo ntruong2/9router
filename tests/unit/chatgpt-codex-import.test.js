@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import http from "node:http";
 import { GET, POST } from "@/app/api/oauth/[provider]/[action]/route.js";
+import chatgpt from "@/lib/oauth/providers/chatgpt.js";
 import { clearChatGptSession, getChatGptSessionStatus, stopChatGptProxy } from "@/lib/oauth/utils/server.js";
 import { exchangeTokens } from "@/lib/oauth/providers";
 import { createProviderConnection, getProviderConnectionById } from "@/models";
@@ -24,6 +25,17 @@ afterEach(() => {
   clearChatGptSession("test");
   vi.restoreAllMocks();
   vi.clearAllMocks();
+});
+
+it("only attaches an identity hint to an issued client on the same host", async () => {
+  for (const clientId of [undefined, "oaiapp_saved"]) {
+    const meta = {clientId, hostId:"urn:uuid:test", idTokenHint:"fake"};
+    const config = await chatgpt.prepareConfig(chatgpt.config, meta);
+    const params = new URL(chatgpt.buildAuthUrl(config, "http://localhost", "state", "challenge", meta)).searchParams;
+    expect(params.get("ext_agent_host_id")).toBe(meta.hostId);
+    expect(params.get("id_token_hint")).toBe(clientId ? "fake" : null);
+    expect(params.get("agent_name_hint")).toBe(clientId ? null : "9Router");
+  }
 });
 
 it("hints the selected email only for imports", async () => {

@@ -450,7 +450,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       // ChatGPT: fixed-port loopback proxy (port 1456). The token exchange needs
       // the client_id ChatGPT issues on the redirect, so the proxy completes it.
       let chatgptServerSide = false;
-      if (provider === "chatgpt" && (!importInfo || isLocalhost)) {
+      // The open effect can run before the first localhost state update renders.
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+      if (provider === "chatgpt" && (!importInfo || loopback)) {
         try {
           const proxyUrl = new URL(`/api/oauth/chatgpt/start-proxy`, window.location.origin);
           if (codexConnectionId) proxyUrl.searchParams.set("codexConnectionId", codexConnectionId);

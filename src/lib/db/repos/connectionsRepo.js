@@ -164,6 +164,7 @@ export async function createProviderConnection(data) {
         if (data.provider === "chatgpt") {
           const registration = data.providerSpecificData;
           return registration?.clientId && registration.subject &&
+            (incomingWs || null) === (c.providerSpecificData?.chatgptAccountId || null) &&
             registration.clientId === c.providerSpecificData?.clientId &&
             registration.subject === c.providerSpecificData?.subject;
         }
