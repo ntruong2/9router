@@ -129,6 +129,18 @@ export default function SpeedStatsTab() {
           <span>Account retries {fmtPct(live.fallbackRate)}</span>
           <span className="sm:ml-auto">{live.attempts} chat attempts on this worker since {new Date(live.since).toLocaleString()}</span>
         </div>}
+        {data?.resources && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-text-secondary">
+          <strong className="text-text-primary">This worker</strong>
+          <span>CPU {data.resources.cpuPct == null ? '—' : `${data.resources.cpuPct.toFixed(1)}%`}</span>
+          <span>RSS {Math.round(data.resources.rssBytes/1048576)} MiB</span>
+          <span>Event loop delay {data.resources.loopMs.toFixed(1)} ms</span>
+          <span>HTTP connections {data.resources.connections ?? '—'}</span>
+        </div>}
+        {data?.cacheSavings && <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs tabular-nums text-text-secondary">
+          <strong className="text-text-primary">Cached input: {data.cacheSavings.cached.toLocaleString()} tokens</strong>
+          <span>Estimated read savings {data.cacheSavings.usd == null ? '—' : `$${data.cacheSavings.usd.toFixed(4)}`}</span>
+          <span>Pricing coverage {fmtPct(data.cacheSavings.cached ? data.cacheSavings.priced/data.cacheSavings.cached : null)} of cached tokens in timed samples</span>
+        </div>}
         {overall && overall.requests === 0 && (
           <p className="text-xs text-text-muted">No timed requests in this window yet. Latency is recorded for requests made after this feature was deployed.</p>
         )}
@@ -234,6 +246,20 @@ export default function SpeedStatsTab() {
         </Card>
       )}
 
+      {data?.health?.length>0 && <Card className="min-w-0 overflow-hidden p-0">
+        <div className="border-b border-border px-4 py-3">
+          <h3 className="text-sm font-semibold text-text-primary">Account reliability</h3>
+          <p className="mt-1 text-xs text-text-secondary">Last 15 minutes on this worker, up to 100 account and model pairs. Scores use errors, first text speed, variability and quota. A dash means insufficient data.</p>
+        </div>
+        <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-left text-xs tabular-nums">
+          <thead className="bg-bg-subtle text-text-secondary"><tr>{['Account','Model','Score / 100','Active / limit','Est. depletion'].map((title,i)=><th key={title} scope="col" className={`px-4 py-2 ${i>1?'text-right':''}`}>{title}</th>)}</tr></thead>
+          <tbody className="divide-y divide-border text-text-primary">{data.health.map((row,i)=><tr key={i}>
+            <td className="max-w-[220px] truncate px-4 py-2" title={row.account}>{row.account}</td><td className="px-4 py-2">{row.provider}/{row.model}</td>
+            <td className="px-4 py-2 text-right">{row.score ?? '—'}</td><td className="px-4 py-2 text-right">{row.active} / {row.limit ?? '∞'}</td>
+            <td className="px-4 py-2 text-right">{row.minutes==null?'—':`${row.minutes} min`}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </Card>}
       {data?.pools === null && <p className="text-sm text-text-secondary">Quota data unavailable. Retrying in one minute.</p>}
       {data?.pools?.length > 0 && (
         <Card className="min-w-0 overflow-hidden p-0">

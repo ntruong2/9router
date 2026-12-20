@@ -2,6 +2,14 @@ import { it, expect } from 'vitest';
 import { adaptiveLimit, observeAttempt, reliability, chooseShared, quotaEstimates } from '@/shared/services/routerHealth.js';
 
 const now = Date.now();
+it('counts only priced cache reads toward estimated savings',async()=>{
+  const {cacheSavings,readDiscount}=await import('@/shared/services/cacheSavings.js');
+  const tokens={cached_tokens:500000};
+  const discount=readDiscount(tokens,{input:2,cached:0.5});
+  expect(discount).toBe(0.75);
+  expect(readDiscount(tokens,{input:2})).toBeNull();
+  expect(cacheSavings([{tokens,meta:{discount}},{tokens,meta:{}}])).toEqual({cached:1000000,priced:500000,usd:0.75});
+});
 const at = minutes => new Date(now + minutes * 60000).toISOString();
 const snapshot = (minutes,remainingPercentage) => ({fetchedAt:at(minutes),quotas:['session','weekly'].map(key=>({key,remainingPercentage,resetAt:at(90)}))});
 const a = {id:'a',provider:'codex',smartQuotaSnapshot:snapshot(0,40)};

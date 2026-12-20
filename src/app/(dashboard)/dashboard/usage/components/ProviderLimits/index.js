@@ -253,6 +253,9 @@ export default function ProviderLimits() {
   const [smartQuotaAlerts, setSmartQuotaAlerts] = useState(true);
   const [smartQuotaBackgroundRefresh, setSmartQuotaBackgroundRefresh] = useState(false);
   const [sessionPin, setSessionPin] = useState({});
+  const [routingFlags,setRoutingFlags] = useState({});
+  const [savingFlag,setSavingFlag] = useState(false);
+  const [flagError,setFlagError] = useState(false);
   const [sessionMaxConcurrent, setSessionMaxConcurrent] = useState({});
   const [imageMaxConcurrent, setImageMaxConcurrent] = useState({});
   const [imageQueueTimeoutMs, setImageQueueTimeoutMs] = useState(30000);
@@ -761,6 +764,7 @@ export default function ProviderLimits() {
         setSmartQuotaBackgroundRefresh(s?.smartQuotaBackgroundRefresh === true);
         setSessionPin({ ...(s?.sessionPin || {}), ...(s?.sessionPin?.codex === undefined && s?.codexSessionPin === true ? { codex: true } : {}) });
         setSessionMaxConcurrent(s?.sessionMaxConcurrent || {});
+        setRoutingFlags({groupSessions:s?.groupSessions,adaptiveConcurrency:s?.adaptiveConcurrency});
         setImageMaxConcurrent(s?.imageMaxConcurrent || {});
         if (Number.isInteger(s?.imageQueueTimeoutMs)) setImageQueueTimeoutMs(s.imageQueueTimeoutMs);
       })
@@ -862,6 +866,19 @@ export default function ProviderLimits() {
       setSessionPin((current) => ({ ...current, [provider]: previous }));
     }
   }, [sessionPin]);
+
+  async function toggleRoutingFlag(key,provider) {
+    const next = !routingFlags[key]?.[provider];
+    setSavingFlag(true);
+    setFlagError(false);
+    try {
+      const response=await fetch('/api/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({[key]:{[provider]:next}})});
+      if (!response.ok) throw new Error('Settings update failed');
+      setRoutingFlags(current=>({...current,[key]:{...current[key],[provider]:next}}));
+    } catch { setFlagError(true); }
+    finally { setSavingFlag(false); }
+  }
 
   const updateSessionMaxConcurrent = useCallback(async (provider, value) => {
     // Empty input removes the cap (null = unlimited).
@@ -1296,7 +1313,7 @@ export default function ProviderLimits() {
                 min="1"
                 max="32"
                 value={sessionMaxConcurrent[providerFilter] ?? ""}
-                placeholder="∞"
+                placeholder={routingFlags.adaptiveConcurrency?.[providerFilter] && sessionMaxConcurrent[providerFilter]===undefined ? '2' : '∞'}
                 onChange={(event) => updateSessionMaxConcurrent(providerFilter, event.target.value)}
                 className="w-10 bg-transparent text-center text-xs outline-none"
                 aria-label={`${providerFilter} maximum concurrent requests per account`}
@@ -1409,6 +1426,13 @@ export default function ProviderLimits() {
             </button>
           )}
 
+          {providerFilter !== 'all' && <div className="flex flex-wrap gap-3 text-xs text-text-primary">
+            {Object.entries({groupSessions:'Group sessions',adaptiveConcurrency:'Adaptive limit'}).map(([key,label])=>
+              <label key={key} className="flex items-center gap-1.5" title={key==='groupSessions' ? 'Prefer a healthy account with one pinned session when starting another.' : 'Halve the limit after 3 overloads in a minute. Default: 2. Set a number to replace explicit unlimited.'}>
+                <input type="checkbox" disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]===false)} checked={!!routingFlags[key]?.[providerFilter]} onChange={()=>toggleRoutingFlag(key,providerFilter)} />{label}
+              </label>)}
+            {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
+          </div>}
           {/* Bulk: disable depleted */}
           <button
             type="button"

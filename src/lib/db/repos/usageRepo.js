@@ -134,7 +134,10 @@ async function ensureRingInitialized() {
   } catch {}
 }
 
-async function calculateCost(provider, model, tokens) {
+import { readDiscount } from '../../../shared/services/cacheSavings.js';
+
+async function calculateCost(entry) {
+  const {provider,model,tokens}=entry;
   if (!tokens || !provider || !model) return 0;
   try {
     const { getPricingForModel } = await import("./pricingRepo.js");
@@ -145,6 +148,7 @@ async function calculateCost(provider, model, tokens) {
     // copies drifting apart — see open-sse/providers/pricing.js for the
     // cache-inclusive prompt_tokens convention this assumes).
     const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
+    entry.discount = readDiscount(tokens,pricing);
     return calculateCostFromTokens(tokens, pricing);
   } catch (e) {
     console.error("Error calculating cost:", e);
@@ -268,6 +272,7 @@ export async function getActiveRequests() {
 // Latency for speed stats: ttft only exists for streamed responses (time to first chunk).
 function buildUsageMeta(entry) {
   const meta = {};
+  if (Number.isFinite(entry.discount)) meta.discount=entry.discount;
   const total = Number(entry.latency?.total);
   const ttft = Number(entry.latency?.ttft);
   if (Number.isFinite(total) && total >= 0) meta.totalMs = Math.round(total);
@@ -304,7 +309,7 @@ export async function saveRequestUsage(entry) {
     const db = await getAdapter();
 
     if (!entry.timestamp) entry.timestamp = new Date().toISOString();
-    entry.cost = await calculateCost(entry.provider, entry.model, entry.tokens);
+    entry.cost = await calculateCost(entry);
 
     const tokens = entry.tokens || {};
     const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
@@ -359,9 +364,8 @@ export async function saveRequestUsage(entry) {
       db.run(`INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [dateKey, stringifyJson(day)]);
 
       // Atomic counter increment in same transaction
-      const cur = db.get(`SELECT value FROM _meta WHERE key = 'totalRequestsLifetime'`);
-      const next = (cur ? parseInt(cur.value, 10) : 0) + 1;
-      db.run(`INSERT INTO _meta(key, value) VALUES('totalRequestsLifetime', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [String(next)]);
+      db.run(`INSERT INTO _meta(key,value) VALUES('totalRequestsLifetime','1')
+        ON CONFLICT(key) DO UPDATE SET value = CAST(COALESCE(value,0) AS INTEGER)+1`);
       inserted = true;
     });
 

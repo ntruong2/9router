@@ -4,6 +4,7 @@ import { GET as speed } from '@/app/api/usage/speed/route.js';
 import { getSpeedRows } from '@/lib/db/index.js';
 vi.mock('@/lib/db/repos/sessionPins.js',()=>({listPins:async()=>[{session:'anon',connectionId:'abcdefgh-1',switches:1,cacheRatio:0.5}]}));
 
+vi.mock('@/lib/db/repos/settingsRepo.js',()=>({getSettings:async()=>({})}));
 vi.mock('@/models', () => ({
   getProviderNodes: async () => [],
   getProviderConnections: async (filter = {}) => [
@@ -27,6 +28,9 @@ it('shares speed work by period, expires and retries failures', async () => {
   const responses = await Promise.all([read('24h'),read('24h'),read('1h')]);
   const body = await responses[2].json();
   expect(body.pools[0]).toMatchObject({provider:'codex',enabled:1,windows:[]});
+  expect(body.resources.rssBytes).toBeGreaterThan(0);
+  expect(body.health).toEqual([]);
+  expect(body.cacheSavings).toEqual({cached:0,priced:0,usd:null});
   expect(JSON.stringify(body.pools)).not.toContain('secret');
   expect(body.live).toMatchObject({running:0,waiting:0,attempts:0,errorRate:null,fallbackRate:null});
   expect(body.sessions).toEqual([{session:'anon',account:'abcdefgh',switches:1,cacheRatio:0.5}]);

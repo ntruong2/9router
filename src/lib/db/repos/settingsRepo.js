@@ -23,6 +23,8 @@ const DEFAULT_SETTINGS = {
   smartQuotaRefreshJitterMs: 15000,
   paidFallback: { enabled: false, providers: [], combos: [] },
   sessionPin: {},
+  groupSessions: {},
+  adaptiveConcurrency: {},
   sessionMaxConcurrent: {},
   imageMaxConcurrent: {},
   imageQueueMaxSize: 50,
@@ -147,6 +149,9 @@ export async function updateSettings(updates) {
     const current = row ? parseJson(row.data, {}) : {};
     next = { ...current, ...updates };
     if (updates.sessionPin) next.sessionPin = { ...current.sessionPin, ...updates.sessionPin };
+    for (const key of ['groupSessions','adaptiveConcurrency']) {
+      if (updates[key]) next[key] = {...current[key],...updates[key]};
+    }
     if (updates.sessionMaxConcurrent) next.sessionMaxConcurrent = { ...current.sessionMaxConcurrent, ...updates.sessionMaxConcurrent };
     if (updates.imageMaxConcurrent) next.imageMaxConcurrent = { ...current.imageMaxConcurrent, ...updates.imageMaxConcurrent };
     // Legacy clients edit only the active preset's system text, never its pairs.

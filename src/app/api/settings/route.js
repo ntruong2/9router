@@ -98,6 +98,8 @@ export async function PATCH(request) {
     }
     for (const [key, isValid, description] of [
       ["sessionPin", (value) => typeof value === "boolean" || value === 'opencode', "booleans or opencode"],
+      ['groupSessions', value => typeof value === 'boolean', 'booleans'],
+      ['adaptiveConcurrency', value => typeof value === 'boolean', 'booleans'],
       ["sessionMaxConcurrent", (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= MAX_SESSION_CONCURRENCY),
         `integers from 1 to ${MAX_SESSION_CONCURRENCY} (null = unlimited)`],
       ["imageMaxConcurrent", (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= MAX_IMAGE_CONCURRENT),

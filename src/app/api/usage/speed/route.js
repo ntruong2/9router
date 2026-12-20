@@ -5,12 +5,17 @@ import { readLiveSpeed } from "@/shared/services/liveSpeed.js";
 import { listPins } from '@/lib/db/repos/sessionPins.js';
 import { getProviderConnections } from '@/models';
 import { buildPoolOverview } from '@/shared/services/poolOverview.js';
+import { getSettings } from '@/lib/db/repos/settingsRepo.js';
+import { healthRows } from '@/shared/services/routerHealth.js';
+import { cacheSavings } from '@/shared/services/cacheSavings.js';
+import { workerResources } from '@/lib/workerResources.js';
 
 let overview;
 function readPools() {
   if (!overview || overview.expires <= Date.now()) {
     overview = {expires:Date.now()+60000, result:getProviderConnections({isActive:true})
-      .then(rows=>buildPoolOverview(rows)).catch(()=>null)};
+      .then(rows=>({pools:buildPoolOverview(rows),accounts:rows.map(({id,provider,name,email,smartQuotaSnapshot,quotaEst})=>
+        ({id,provider,name,email,smartQuotaSnapshot,quotaEst}))})).catch(()=>null)};
   }
   return overview.result;
 }
@@ -25,7 +30,10 @@ function speedStats(period) {
   const entry = { expires: Infinity };
   entry.result = getSpeedRows(period).then(async ({ rows, accountNames }) => {
     const stats = buildSpeedStats(rows, { accountNames });
-    stats.pools = await readPools();
+    const pool = await readPools();
+    stats.pools = pool?.pools ?? null;
+    stats.health = healthRows(pool?.accounts || [],await getSettings(),globalThis[Symbol.for('9router.sessionLoad')]?.active || new Map());
+    stats.cacheSavings = cacheSavings(rows);
     stats.sessions = (await listPins()).map(({connectionId,...pin}) => ({
       ...pin, account:accountNames[connectionId] || connectionId.slice(0,8),
     }));
@@ -45,7 +53,8 @@ export async function GET(request) {
   try {
     const period = new URL(request.url).searchParams.get("period") || "24h";
     if (!SPEED_PERIODS.includes(period)) return NextResponse.json({ error: "Invalid period" }, { status: 400 });
-    return NextResponse.json({ period, ...await speedStats(period), live: readLiveSpeed() }, { headers: { "Cache-Control": "no-store" } });
+    const [stats,resources] = await Promise.all([speedStats(period),workerResources()]);
+    return NextResponse.json({ period, ...stats, resources, live: readLiveSpeed() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[API] Failed to get speed stats:", error);
     return NextResponse.json({ error: "Failed to fetch speed stats" }, { status: 500 });
