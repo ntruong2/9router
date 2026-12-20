@@ -31,25 +31,49 @@ export async function releasePin(key, connectionId) {
   });
 }
 
+// Only inspect the instruction prefix and tools, never serialize chat history.
+function prefixTags(key, body, model, connectionId) {
+  const messages = body?.messages ?? body?.input;
+  const prefix = [body?.instructions, body?.system];
+  if (Array.isArray(messages)) for (const message of messages) {
+    if (!['system','developer'].includes(message?.role)) break;
+    prefix.push(message.content);
+  }
+  return {
+    model: pinKey(key,model ?? body?.model), account: pinKey(key,connectionId),
+    system: pinKey(key,prefix), tools: pinKey(key,body?.tools),
+  };
+}
+
 export async function savePin(key, provider, connectionId, now) {
   const db = await getAdapter();
-  let started;
+  let started, turn;
   db.transaction(() => {
     const prev = read(db,key);
     const pin = prev?.expiresAt > now ? prev : {provider, started:now, switches:0, input:0, cached:0};
     if (pin.connectionId && pin.connectionId !== connectionId) pin.switches++;
     started = pin.started;
+    turn = pin.turn = (pin.turn || 0) + 1;
     write(db,key,{...pin,released:false,connectionId,updated:now,expiresAt:now+SESSION_ACCOUNT_PIN_TTL_MS});
     // INSERT OR REPLACE gives the latest assignment the newest rowid.
     if (!prev) db.run('DELETE FROM kv WHERE scope=? AND rowid IN (SELECT rowid FROM kv WHERE scope=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',[scope,scope,MAX_SESSION_PINS]);
   });
-  return async tokens => {
+  return async (tokens, body, model) => {
     const input = tokens?.prompt_tokens;
     const cached = tokens?.cached_tokens ?? tokens?.cache_read_input_tokens;
     if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(cached) || cached < 0) return;
+    const tags = input >= 4096 ? prefixTags(key,body,model,connectionId) : null;
     db.transaction(() => {
       const pin = read(db,key);
       if (pin?.started !== started) return;
+      if (tags && turn > (pin.sampleTurn || 0)) {
+        const ratio = Math.min(1,cached/input);
+        if (pin.lastCache >= 0.8 && ratio < 0.5) {
+          pin.cacheDrops = (pin.cacheDrops || 0) + 1;
+          pin.changes = Object.keys(tags).filter(k => pin.tags?.[k] !== tags[k]);
+        }
+        Object.assign(pin,{tags,lastCache:ratio,sampleTurn:turn});
+      }
       pin.input += input;
       pin.cached += Math.min(input,cached);
       db.run('UPDATE kv SET value=? WHERE scope=? AND key=?',[JSON.stringify(pin),scope,key]);
@@ -64,6 +88,7 @@ export async function listPins(now = Date.now()) {
       const pin = JSON.parse(value);
       if (pin.released || pin.expiresAt <= now) return [];
       return [{session:key.slice(0,12),provider:pin.provider,connectionId:pin.connectionId,
+        cacheDrops:pin.cacheDrops || 0,changes:pin.changes || [],lastCache:pin.lastCache ?? null,
         updated:pin.updated,switches:pin.switches,cacheRatio:pin.input ? pin.cached/pin.input : null}];
     });
 }

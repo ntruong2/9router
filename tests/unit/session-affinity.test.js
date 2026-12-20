@@ -38,5 +38,15 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   expect((await select('api:scope:private',null,{sessionPin:{codex:'opencode'}})).connectionId).toBe('first');
   expect((await listPins()).find(r=>r.switches===2)).toBeDefined();
   expect(await listPins(Date.now()+SESSION_ACCOUNT_PIN_TTL_MS+1)).toEqual([]);
+  const {savePin}=await import('@/lib/db/repos/sessionPins.js');
+  const start=()=>savePin('probe','codex','first',Date.now());
+  const body={model:'test',tools:[{name:'secret-tool'}],messages:[{role:'system',content:'secret-system'},{role:'user',toJSON(){throw Error('read history')}}]};
+  await (await start())({prompt_tokens:10000,cached_tokens:9000},body);
+  await (await start())({prompt_tokens:10000},body);
+  const late=await start();
+  await (await start())({prompt_tokens:10000,cached_tokens:3000},{...body,tools:[]});
+  await late({prompt_tokens:10000,cached_tokens:8000},body);
+  expect((await listPins()).find(p=>p.session==='probe')).toMatchObject({cacheDrops:1,lastCache:0.3,changes:['tools']});
+  expect(db.prepare("SELECT value FROM kv WHERE key='probe'").get().value).not.toContain('secret');
   db.close();
 });

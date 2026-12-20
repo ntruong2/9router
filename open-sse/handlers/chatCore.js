@@ -550,6 +550,10 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
   }
 
+  if (timing?.onSessionUsage) {
+    const report = timing.onSessionUsage;
+    timing.onSessionUsage = tokens => report(tokens, finalBody || translatedBody, model);
+  }
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, onSessionUsage: timing?.onSessionUsage, pxpipe: pxpipeSummary, reqTag, log };
   const appendLog = (extra) => appendRequestLog({ model, provider, connectionId, ...extra }).catch(() => { });
   pending?.touch();
