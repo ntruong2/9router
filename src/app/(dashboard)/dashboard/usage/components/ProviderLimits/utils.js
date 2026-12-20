@@ -213,8 +213,6 @@ export function getSafeTotals(totals, fallbackTotal = 0) {
   return {
     eligibleConnections: totals?.eligibleConnections ?? fallbackTotal,
     providerFilteredConnections: totals?.providerFilteredConnections ?? fallbackTotal,
-    available: totals?.available,
-    empty: totals?.empty,
     accountFilteredConnections: totals?.accountFilteredConnections ?? totals?.providerFilteredConnections ?? fallbackTotal,
     filteredConnections: totals?.filteredConnections ?? totals?.accountFilteredConnections ?? totals?.providerFilteredConnections ?? fallbackTotal,
   };

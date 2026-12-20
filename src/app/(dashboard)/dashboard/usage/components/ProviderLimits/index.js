@@ -4,8 +4,6 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
-import RoutingSettings from './RoutingSettings';
-import { currentTotals } from './routingPatch';
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
 import { useDialogBehavior } from "@/shared/components/Modal";
@@ -256,9 +254,8 @@ export default function ProviderLimits() {
   const [smartQuotaBackgroundRefresh, setSmartQuotaBackgroundRefresh] = useState(false);
   const [sessionPin, setSessionPin] = useState({});
   const [routingFlags,setRoutingFlags] = useState({});
-  const [settingsOpen,setSettingsOpen] = useState(false);
-  const [settingsReady,setSettingsReady] = useState(false);
-  const [actionsFor,setActionsFor] = useState(null);
+  const [savingFlag,setSavingFlag] = useState(false);
+  const [flagError,setFlagError] = useState(false);
   const [sessionMaxConcurrent, setSessionMaxConcurrent] = useState({});
   const [imageMaxConcurrent, setImageMaxConcurrent] = useState({});
   const [imageQueueTimeoutMs, setImageQueueTimeoutMs] = useState(30000);
@@ -754,9 +751,8 @@ export default function ProviderLimits() {
   // Load auto-ping per-connection configs
   useEffect(() => {
     fetch("/api/settings", { cache: "no-store" })
-      .then((r) => {if (!r.ok) throw new Error('Settings unavailable');return r.json();})
+      .then((r) => (r.ok ? r.json() : {}))
       .then((s) => {
-        setSettingsReady(true);
         setAutoPingConfigs({
           claude: s?.claudeAutoPing || {},
           codex: s?.codexAutoPing || {},
@@ -821,6 +817,126 @@ export default function ProviderLimits() {
       setQuotaVisibility(previousVisibility);
     }
   }, []);
+
+  const toggleSmartQuotaUse = useCallback(async () => {
+    const nextValue = !smartQuotaUse;
+    setSmartQuotaUse(nextValue);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ smartQuotaUse: nextValue }),
+      });
+      if (!response.ok) throw new Error("Failed to update Smart Use");
+    } catch (error) {
+      console.error("Error updating Smart Use:", error);
+      setSmartQuotaUse(!nextValue);
+    }
+  }, [smartQuotaUse]);
+
+  const toggleSmartQuotaSetting = useCallback(async (key, value, setter) => {
+    const nextValue = !value;
+    setter(nextValue);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [key]: nextValue }),
+      });
+      if (!response.ok) throw new Error(`Failed to update ${key}`);
+    } catch (error) {
+      console.error(`Error updating ${key}:`, error);
+      setter(value);
+    }
+  }, []);
+
+  const toggleSessionPin = useCallback(async (provider) => {
+    const previous = sessionPin[provider];
+    const next = previous === true ? false : previous === false ? 'opencode' : true;
+    setSessionPin((current) => ({ ...current, [provider]: next }));
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionPin: { [provider]: next } }),
+      });
+      if (!response.ok) throw new Error(`Failed to update ${provider} SessionPin`);
+    } catch (error) {
+      console.error(`Error updating ${provider} SessionPin:`, error);
+      setSessionPin((current) => ({ ...current, [provider]: previous }));
+    }
+  }, [sessionPin]);
+
+  async function toggleRoutingFlag(key,provider) {
+    const next = !routingFlags[key]?.[provider];
+    setSavingFlag(true);
+    setFlagError(false);
+    try {
+      const response=await fetch('/api/settings',{method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({[key]:{[provider]:next}})});
+      if (!response.ok) throw new Error('Settings update failed');
+      setRoutingFlags(current=>({...current,[key]:{...current[key],[provider]:next}}));
+    } catch { setFlagError(true); }
+    finally { setSavingFlag(false); }
+  }
+
+  const updateSessionMaxConcurrent = useCallback(async (provider, value) => {
+    // Empty input removes the cap (null = unlimited).
+    const parsed = Number.parseInt(value, 10);
+    const next = Number.isFinite(parsed) ? Math.max(1, Math.min(32, parsed)) : null;
+    const previous = sessionMaxConcurrent[provider] ?? null;
+    setSessionMaxConcurrent((current) => ({ ...current, [provider]: next }));
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionMaxConcurrent: { [provider]: next } }),
+      });
+      if (!response.ok) throw new Error("Failed to update session capacity");
+    } catch (error) {
+      console.error("Error updating session capacity:", error);
+      setSessionMaxConcurrent((current) => ({ ...current, [provider]: previous }));
+    }
+  }, [sessionMaxConcurrent]);
+
+  const updateImageMaxConcurrent = useCallback(async (provider, value) => {
+    // Empty input removes the cap (null = unlimited). Server accepts 1..MAX_IMAGE_CONCURRENT (8).
+    const parsed = Number.parseInt(value, 10);
+    const next = Number.isFinite(parsed) ? Math.max(1, Math.min(8, parsed)) : null;
+    const previous = imageMaxConcurrent[provider] ?? null;
+    setImageMaxConcurrent((current) => ({ ...current, [provider]: next }));
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageMaxConcurrent: { [provider]: next } }),
+      });
+      if (!response.ok) throw new Error("Failed to update image capacity");
+    } catch (error) {
+      console.error("Error updating image capacity:", error);
+      setImageMaxConcurrent((current) => ({ ...current, [provider]: previous }));
+    }
+  }, [imageMaxConcurrent]);
+
+  const updateImageQueueTimeout = useCallback(async (value) => {
+    // Seconds in the UI; the server stores ms (1s..300s).
+    const parsed = Number.parseInt(value, 10);
+    if (!Number.isFinite(parsed)) return;
+    const next = Math.max(1, Math.min(300, parsed)) * 1000;
+    const previous = imageQueueTimeoutMs;
+    setImageQueueTimeoutMs(next);
+    try {
+      const response = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageQueueTimeoutMs: next }),
+      });
+      if (!response.ok) throw new Error("Failed to update image queue wait");
+    } catch (error) {
+      console.error("Error updating image queue wait:", error);
+      setImageQueueTimeoutMs(previous);
+    }
+  }, [imageQueueTimeoutMs]);
 
   const handleHideQuota = useCallback((provider, quota) => {
     const key = getQuotaVisibilityKey(quota);
@@ -1036,7 +1152,6 @@ export default function ProviderLimits() {
   const selectedProviderLabel =
     providerFilter === "all" ? "All providers" : providerLabel(providerFilter);
   const hasEligibleConnections = totals.eligibleConnections > 0;
-  const counts=currentTotals(totals,connections,quotaData);
   const hasVisibleConnections = sortedConnections.length > 0;
   const emptyState = getConnectionsEmptyMessage(
     totals,
@@ -1047,41 +1162,16 @@ export default function ProviderLimits() {
   const isCustomPageSize = !ACCOUNT_PAGE_SIZE_OPTIONS.includes(pageSize);
   const pageSizeLabel = getPageSizeLabel(pageSize, isCustomPageSize);
 
-  function applySettings(next) {
-    const p=providerFilter;
-    if (p!=='all') {
-      setSessionPin(old=>({...old,[p]:next.sessionPin}));
-      setSessionMaxConcurrent(old=>({...old,[p]:next.sessionMaxConcurrent}));
-      setImageMaxConcurrent(old=>({...old,[p]:next.imageMaxConcurrent}));
-      setRoutingFlags(old=>({groupSessions:{...old.groupSessions,[p]:next.groupSessions},adaptiveConcurrency:{...old.adaptiveConcurrency,[p]:next.adaptiveConcurrency}}));
-    }
-    setImageQueueTimeoutMs(next.imageQueueTimeoutMs);
-    setSmartQuotaUse(next.smartQuotaUse);
-    setSmartQuotaForecast(next.smartQuotaForecast);
-    setSmartQuotaAlerts(next.smartQuotaAlerts);
-    setSmartQuotaBackgroundRefresh(next.smartQuotaBackgroundRefresh);
-    setAutoRefresh(next.autoRefresh);
-    setQuotaSortMode(next.quotaSortMode);
-    setExpiringFirst(next.expiringFirst);
-    setSettingsOpen(false);
-  }
-
   return (
-    <div className="min-w-0 space-y-3">
-      {settingsOpen && <RoutingSettings key={providerFilter} provider={providerFilter} label={selectedProviderLabel}
-        initial={{sessionPin:sessionPin[providerFilter]??'opencode',sessionMaxConcurrent:sessionMaxConcurrent[providerFilter],
-          imageMaxConcurrent:imageMaxConcurrent[providerFilter],imageQueueTimeoutMs,
-          groupSessions:!!routingFlags.groupSessions?.[providerFilter],adaptiveConcurrency:!!routingFlags.adaptiveConcurrency?.[providerFilter],
-          smartQuotaUse,smartQuotaForecast,smartQuotaAlerts,smartQuotaBackgroundRefresh,autoRefresh,quotaSortMode,expiringFirst}}
-        sortOptions={QUOTA_SORT_OPTIONS} hasReset={hasQuotaReset} onClose={()=>setSettingsOpen(false)} onSave={applySettings} />}
+    <div className="space-y-6">
       {/* Header Controls */}
-      <div className="flex min-w-0 flex-col gap-1.5">
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)_44px] items-center gap-2 sm:flex sm:flex-wrap">
-          <div className="relative min-w-0">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-end">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="relative">
             <button
               type="button"
               onClick={() => setProviderMenuOpen((prev) => !prev)}
-              className="flex h-11 w-full items-center justify-between gap-1 rounded-xl px-2 text-xs font-medium text-text-primary lg-inset hover:bg-black/5 dark:hover:bg-white/10 sm:px-3 sm:text-sm"
+              className="flex h-9 items-center justify-between gap-1.5 rounded-full px-3 text-xs text-text-primary lg-inset transition-colors hover:bg-black/5 dark:hover:bg-white/10"
               aria-haspopup="menu"
               aria-expanded={providerMenuOpen}
               title="Filter quota providers"
@@ -1100,7 +1190,7 @@ export default function ProviderLimits() {
                     fallbackText={providerFilter.slice(0, 2).toUpperCase()}
                   />
                 )}
-                <span className="truncate">
+                <span className="truncate hidden lg:inline">
                   {selectedProviderLabel}
                 </span>
               </span>
@@ -1176,7 +1266,10 @@ export default function ProviderLimits() {
               </>
             )}
           </div>
-          <div className="relative min-w-0">
+          <div className="relative">
+            <span className="material-symbols-outlined pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-muted" style={{ fontSize: "16px" }}>
+              account_circle
+            </span>
             <select
               value={accountFilter}
               onChange={(event) => {
@@ -1186,7 +1279,7 @@ export default function ProviderLimits() {
                 }
                 setAccountFilter(nextValue);
               }}
-              className="h-11 w-full truncate rounded-xl px-2 text-xs text-text-primary lg-inset hover:bg-black/5 dark:hover:bg-white/10 sm:text-sm"
+              className="h-9 rounded-full pl-9 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
               aria-label="Filter accounts by status"
             >
               {ACCOUNT_FILTER_OPTIONS.map((option) => (
@@ -1197,18 +1290,149 @@ export default function ProviderLimits() {
             </select>
           </div>
 
-          <button type="button" className="flex size-11 items-center justify-center rounded-xl text-text-primary lg-inset hover:bg-primary/10 disabled:opacity-50" disabled={!settingsReady} aria-label="Routing settings" title="Routing settings" onClick={()=>setSettingsOpen(true)}><span className="material-symbols-outlined text-[21px]">tune</span></button>
-          <div className="col-span-3 flex items-center gap-3 text-xs tabular-nums text-text-secondary sm:ml-auto" title="Latest saved quota across this provider, including disabled accounts">
-            <strong className="text-text-primary">{totals.providerFilteredConnections} accounts</strong>
-            <span className="text-emerald-700 dark:text-emerald-300">{counts.available??'—'} available</span>
-            <span>{counts.empty??'—'} empty</span>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <details className="relative order-last ml-auto">
-            <summary aria-label="Bulk actions" className="flex size-11 cursor-pointer list-none items-center justify-center rounded-xl hover:bg-bg-subtle [&::-webkit-details-marker]:hidden"><span aria-hidden="true" className="text-xl leading-none">•••</span></summary>
-            <div className="absolute right-0 z-30 w-56 rounded-xl border border-border bg-surface p-2 shadow-lg">
-              <p className="px-3 py-1 text-xs text-text-secondary">Current page only</p>
+          <select
+            value={quotaSortMode}
+            onChange={(event) => setQuotaSortMode(event.target.value)}
+            className="h-9 rounded-full px-3 text-xs text-text-primary lg-inset outline-none transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+            aria-label="Quick sort accounts by quota remaining"
+            title="Quick sort accounts by quota remaining"
+          >
+            {QUOTA_SORT_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+
+          {providerFilter !== "all" && (
+            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="Maximum concurrent requests per account (empty = unlimited)">
+              <span className="material-symbols-outlined text-[14px]">speed</span>
+              <span className="hidden sm:inline">Requests</span>
+              <input
+                type="number"
+                min="1"
+                max="32"
+                value={sessionMaxConcurrent[providerFilter] ?? ""}
+                placeholder={routingFlags.adaptiveConcurrency?.[providerFilter] && sessionMaxConcurrent[providerFilter]===undefined ? '2' : '∞'}
+                onChange={(event) => updateSessionMaxConcurrent(providerFilter, event.target.value)}
+                className="w-10 bg-transparent text-center text-xs outline-none"
+                aria-label={`${providerFilter} maximum concurrent requests per account`}
+              />
+            </label>
+          )}
+
+          {providerFilter !== "all" && (
+            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="Maximum concurrent image jobs per account (empty = unlimited). Extra jobs wait in a queue, then get 503.">
+              <span className="material-symbols-outlined text-[14px]">image</span>
+              <span className="hidden sm:inline">Images</span>
+              <input
+                type="number"
+                min="1"
+                max="8"
+                value={imageMaxConcurrent[providerFilter] ?? ""}
+                placeholder="∞"
+                onChange={(event) => updateImageMaxConcurrent(providerFilter, event.target.value)}
+                className="w-10 bg-transparent text-center text-xs outline-none"
+                aria-label={`${providerFilter} maximum concurrent image jobs per account`}
+              />
+            </label>
+          )}
+
+          {providerFilter !== "all" && imageMaxConcurrent[providerFilter] != null && (
+            <label className="flex h-9 shrink-0 items-center gap-1 rounded-full px-3 text-xs lg-inset" title="How long an image job waits for a free slot before returning 503 (seconds, all providers)">
+              <span className="material-symbols-outlined text-[14px]">hourglass_empty</span>
+              <span className="hidden sm:inline">Wait</span>
+              <input
+                type="number"
+                min="1"
+                max="300"
+                value={Math.round(imageQueueTimeoutMs / 1000)}
+                onChange={(event) => updateImageQueueTimeout(event.target.value)}
+                className="w-12 bg-transparent text-center text-xs outline-none"
+                aria-label="Image queue wait in seconds"
+              />
+              <span className="text-text-muted">s</span>
+            </label>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setExpiringFirst((prev) => !prev)}
+            disabled={!expiringFirst && !hasQuotaReset}
+            aria-pressed={expiringFirst}
+            className={`flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs transition-colors ${expiringFirst ? "border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400" : "text-text-muted lg-inset hover:text-text-primary"}`}
+            title="Sort accounts by earliest quota reset time"
+          >
+            <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
+              hourglass_top
+            </span>
+            <span className="hidden sm:inline">Expiring first</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleSmartQuotaUse}
+            aria-pressed={smartQuotaUse}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaUse ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "border-black/10 text-text-primary hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"}`}
+            title="Prefer accounts with healthier fresh quota"
+          >
+            <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
+            <span className="hidden sm:inline">Smart Use</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSmartQuotaSetting("smartQuotaForecast", smartQuotaForecast, setSmartQuotaForecast)}
+            aria-pressed={smartQuotaForecast}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaForecast ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            title="Estimate time until quota exhaustion"
+          >
+            <span className="material-symbols-outlined text-[14px]">query_stats</span>
+            <span className="hidden sm:inline">Forecast</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSmartQuotaSetting("smartQuotaAlerts", smartQuotaAlerts, setSmartQuotaAlerts)}
+            aria-pressed={smartQuotaAlerts}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaAlerts ? "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            title="Show quota forecast warnings"
+          >
+            <span className="material-symbols-outlined text-[14px]">notifications_active</span>
+            <span className="hidden sm:inline">Alerts</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSmartQuotaSetting("smartQuotaBackgroundRefresh", smartQuotaBackgroundRefresh, setSmartQuotaBackgroundRefresh)}
+            aria-pressed={smartQuotaBackgroundRefresh}
+            className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${smartQuotaBackgroundRefresh ? "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+            title="Refresh quota in the background while the dashboard is closed"
+          >
+            <span className="material-symbols-outlined text-[14px]">sync</span>
+            <span className="hidden sm:inline">Background</span>
+          </button>
+
+          {providerFilter !== "all" && (
+            <button
+              type="button"
+              onClick={() => toggleSessionPin(providerFilter)}
+              aria-pressed={typeof sessionPin[providerFilter] === 'boolean' ? sessionPin[providerFilter] : 'mixed'}
+              className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${sessionPin[providerFilter] === true ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
+              title={`Keep each ${providerLabel(providerFilter)} session on one account until failover`}
+            >
+              <span className="material-symbols-outlined text-[14px]">push_pin</span>
+              <span>Pin: {sessionPin[providerFilter] === true ? 'All' : sessionPin[providerFilter] === false ? 'Off' : 'OpenCode only'}</span>
+            </button>
+          )}
+
+          {providerFilter !== 'all' && <div className="flex flex-wrap gap-3 text-xs text-text-primary">
+            {Object.entries({groupSessions:'Group sessions',adaptiveConcurrency:'Adaptive limit'}).map(([key,label])=>
+              <label key={key} className="flex items-center gap-1.5" title={key==='groupSessions' ? 'Prefer a healthy account with one pinned session when starting another.' : 'Halve the limit after 3 overloads in a minute. Default: 2. Set a number to replace explicit unlimited.'}>
+                <input type="checkbox" disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]===false)} checked={!!routingFlags[key]?.[providerFilter]} onChange={()=>toggleRoutingFlag(key,providerFilter)} />{label}
+              </label>)}
+            {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
+          </div>}
           {/* Bulk: disable depleted */}
           <button
             type="button"
@@ -1218,7 +1442,7 @@ export default function ProviderLimits() {
             title="Disable connections with depleted quota on the current page"
           >
             <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>block</span>
-            <span>Turn off empty ({depletedIds.length})</span>
+            <span className="hidden sm:inline">Turn off Empty</span>
           </button>
 
           {/* Bulk: enable available */}
@@ -1232,16 +1456,13 @@ export default function ProviderLimits() {
             <span className="material-symbols-outlined" style={{ fontSize: "16px" }}>
               check_circle
             </span>
-            <span>Turn on available ({availableIds.length})</span>
+            <span className="hidden sm:inline">Turn on Available</span>
           </button>
-            </div>
-          </details>
 
           {/* Auto-refresh toggle */}
           <button
             onClick={() => setAutoRefresh((prev) => !prev)}
-            className="flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs text-text-secondary hover:bg-bg-subtle"
-            aria-pressed={autoRefresh}
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-text-muted transition-colors hover:text-text-primary lg-inset"
             title={autoRefresh ? "Disable auto-refresh" : "Enable auto-refresh"}
           >
             <span
@@ -1252,7 +1473,7 @@ export default function ProviderLimits() {
             >
               {autoRefresh ? "toggle_on" : "toggle_off"}
             </span>
-            <span className="text-text-primary">
+            <span className="hidden text-text-primary sm:inline">
               Auto-refresh
             </span>
             {autoRefresh && <RefreshCountdown key={lastUpdated?.getTime?.() ?? 0} />}
@@ -1264,7 +1485,7 @@ export default function ProviderLimits() {
             type="button"
             onClick={() => refreshAll(true)}
             disabled={refreshingAll}
-            className="flex min-h-11 items-center justify-center gap-1 rounded-xl px-2 text-xs text-text-primary hover:bg-bg-subtle disabled:opacity-50"
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-text-primary transition-colors hover:bg-black/5 lg-inset disabled:opacity-50 dark:hover:bg-white/5"
             title="Refresh all"
           >
             <span
@@ -1273,7 +1494,6 @@ export default function ProviderLimits() {
             >
               refresh
             </span>
-            Refresh
           </button>
         </div>
       </div>
@@ -1281,8 +1501,8 @@ export default function ProviderLimits() {
       {recommendedConnection && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
           <span className="material-symbols-outlined text-[16px]">auto_awesome</span>
-          <span className="min-w-0 truncate">
-            Smart Use · <strong>{getConnectionLabel(recommendedConnection) || providerLabel(recommendedConnection.provider)}</strong>
+          <span>
+            Smart Use recommends <strong>{getConnectionLabel(recommendedConnection) || providerLabel(recommendedConnection.provider)}</strong> based on fresh quota and reset time.
           </span>
         </div>
       )}
@@ -1345,7 +1565,7 @@ export default function ProviderLimits() {
               className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
             >
               <div className="px-3 py-2 border-b border-black/10 dark:border-white/10">
-                <div className="flex items-start justify-between gap-1">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex min-w-0 flex-1 items-start gap-2">
                     <div className="w-8 h-8 shrink-0 rounded-md flex items-center justify-center overflow-hidden">
                       <ProviderIcon
@@ -1359,7 +1579,7 @@ export default function ProviderLimits() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="mr-1 inline text-sm font-semibold text-text-primary break-words">
+                      <h3 className="text-sm font-semibold text-text-primary truncate">
                         {providerLabel(conn.provider)}
                       </h3>
                       {isRecommended && (
@@ -1452,18 +1672,7 @@ export default function ProviderLimits() {
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button type="button" aria-label={`Account actions: ${getConnectionLabel(conn)||providerLabel(conn.provider)}`}
-                      className="flex size-11 items-center justify-center rounded-xl hover:bg-bg-subtle" aria-expanded={actionsFor===conn.id}
-                      onClick={()=>setActionsFor(actionsFor===conn.id?null:conn.id)}>
-                      <span aria-hidden="true" className="text-xl leading-none">•••</span>
-                    </button>
-                    <div className="inline-flex min-h-11 items-center" title={isInactive?'Enable connection':'Disable connection'}>
-                      <Toggle size="sm" checked={conn.isActive??true} disabled={rowBusy} onChange={value=>handleToggleConnectionActive(conn.id,value)} />
-                    </div>
-                  </div>
-                </div>
-                {actionsFor===conn.id && <div role="group" aria-label="Account actions" className="mt-2 grid grid-cols-2 gap-1 border-t border-border pt-2 text-xs [&_button]:min-h-11 [&_button]:w-full [&_button]:gap-2 [&_button]:px-2 [&_button]:text-left [&_button]:after:content-[attr(aria-label)] [&_button]:after:text-xs" onKeyDown={e=>{if(e.key==='Escape')setActionsFor(null);}}>
+                  <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-1 sm:w-auto">
                     {(isCodex || claudeReset) && (
                       <>
                         <Tooltip
@@ -1587,7 +1796,25 @@ export default function ProviderLimits() {
                         </span>
                       </button>
                     </Tooltip>
-                </div>}
+                    <div
+                      className="inline-flex items-center pl-0.5"
+                      title={
+                        (conn.isActive ?? true)
+                          ? "Disable connection"
+                          : "Enable connection"
+                      }
+                    >
+                      <Toggle
+                        size="sm"
+                        checked={conn.isActive ?? true}
+                        disabled={rowBusy}
+                        onChange={(nextActive) =>
+                          handleToggleConnectionActive(conn.id, nextActive)
+                        }
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="px-2 py-1.5">

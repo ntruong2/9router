@@ -132,8 +132,6 @@ export async function GET(request) {
       totals: {
         eligibleConnections: eligibleConnections.length,
         providerFilteredConnections: providerFilteredConnections.length,
-        available: providerFilteredConnections.filter(c=>getSnapshotRemainingPercentage(c.smartQuotaSnapshot)>0).length,
-        empty: providerFilteredConnections.filter(c=>getSnapshotRemainingPercentage(c.smartQuotaSnapshot)===0).length,
         accountFilteredConnections: accountFilteredConnections.length,
         filteredConnections: quotaFilteredConnections.length,
       },
