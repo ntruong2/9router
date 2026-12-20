@@ -25,7 +25,7 @@ import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { isChatRejectedImageModel } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
-import { extractClientSessionId, resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
+import { routingSession } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
@@ -96,8 +96,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
     delete headers[CLAUDE_COMPACT_HEADER];
     clientRawRequest = { ...clientRawRequest, headers };
   }
-  const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
-  const rawSessionId = session?.sessionId || null;
+  const rawSessionId = routingSession(clientRawRequest?.headers,body)?.id;
 
   // Request summary is emitted as the unified "▶" line in chatCore (has fmt/thinking/account)
 
@@ -243,11 +242,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const chatSettings = routing.settings;
   if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
   const modelInfo = await getModelInfo(modelStr);
-  const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
-  const sessionId = scopeSessionId(session?.sessionId || null, apiKey);
   const headers = clientRawRequest?.headers;
-  const stableSession = !!extractClientSessionId(headers, body);
-  const openCodeSession = stableSession && !!(headers?.['x-opencode-session'] || headers?.['x-opencode-session-id']);
+  const identity=routingSession(headers,body);
+  const sessionId=scopeSessionId(identity?.id,apiKey);
+  const stableSession=!!identity;
+  const openCodeSession=identity?.app==='OpenCode';
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
@@ -350,7 +349,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       requestedModel: requestedModel || model,
       paidFallback: { comboName: routing.comboName, isFallback: routing.isFallback === true || excludeConnectionIds.size > 0 },
       sessionId,
-      stableSession, openCodeSession, compact:body._compact===true,
+      stableSession, openCodeSession, clientApp:identity?.app, compact:body._compact===true,
       reserveChatSlot: true,
     });
     if (request?.signal?.aborted) {

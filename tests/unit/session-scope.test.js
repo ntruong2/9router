@@ -78,6 +78,29 @@ vi.mock("@/sse/services/keyAccess.js", () => ({
 }));
 
 describe("session pin tenant scope", () => {
+  it('isolates client namespaces and never pins a request ID, shared cache key or inferred history',async()=>{
+    const route=async(headers,body={})=>{
+      getProviderCredentials.mockResolvedValueOnce({connectionId:'a'});
+      handleChatCore.mockResolvedValueOnce({success:true,response:new Response('ok')});
+      await handleChat(new Request('http://localhost/v1/chat/completions',{method:'POST',headers,
+        body:JSON.stringify({model:'codex/test',messages:[{role:'assistant',content:'a'.repeat(80)}],...body})}));
+      return getProviderCredentials.mock.calls.at(-1)[3];
+    };
+    const ids=new Set();
+    for (const app of ['Cursor','Cline','Roo Code','Continue','Codex CLI']) {
+      const headers={'user-agent':app+'/1.0','x-conversation-id':'same'};
+      const options=await route(headers);
+      expect(options).toMatchObject({clientApp:app,stableSession:true,openCodeSession:false});
+      expect((await route({...headers,'user-agent':app+'/2.0'})).sessionId).toBe(options.sessionId);
+      ids.add(options.sessionId);
+    }
+    expect(ids.size).toBe(5);
+    expect(await route({'x-claude-code-session-id':'same'})).toMatchObject({clientApp:'Claude Code',stableSession:true});
+    expect(await route({'x-request-id':'same'},{prompt_cache_key:'shared'})).toMatchObject({sessionId:null,stableSession:false});
+    expect(await route({'x-opencode-session':'same'},{metadata:{user_id:'x_session_abcd'}})).toMatchObject({sessionId:'same',clientApp:'OpenCode'});
+    const custom=await route({'x-session-id':'same','x-9router-app':'app-a'});
+    expect(custom.sessionId).not.toBe((await route({'x-session-id':'same','x-9router-app':'app-b'})).sessionId);
+  });
   it("isolates the same client session across API keys", () => {
     const first = scopeSessionId("conversation-1", "key-a");
     const second = scopeSessionId("conversation-1", "key-b");

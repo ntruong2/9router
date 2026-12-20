@@ -18,6 +18,7 @@ const adapter={transaction:fn=>fn(),...Object.fromEntries(['all','get','run'].ma
 it('pins OpenCode across restart, switches once on exclusion and expires inactive sessions',async()=>{
   const select=async(sessionId,exclude=null,settings={})=>getProviderCredentials('codex',exclude,'test',{sessionId,openCodeSession:true,stableSession:true,settings});
   const first=await select('api:scope:private');
+  expect((await (await import('@/lib/db/repos/sessionPins.js')).listPins())[0].clientApp).toBe('OpenCode');
   const reserve=()=>getProviderCredentials('codex',null,'test',{sessionId:'compact',openCodeSession:true,settings:{adaptiveConcurrency:{codex:true}},reserveChatSlot:true});
   const x=await reserve(), y=await reserve();
   expect(y.connectionId).toBe(x.connectionId);

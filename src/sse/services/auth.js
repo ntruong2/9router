@@ -356,7 +356,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       try {
         const previous=pinnedSessionId && pinnedSessionId!==connection.id && connections.find(c=>c.id===pinnedSessionId);
         const reason=previous && quotaAccountExclusion(previous,providerId,model,requestedModel,excludeSet);
-        onSessionUsage = await savePin(persistentKey,providerId,connection.id,Date.now(),{reason,compact:options.compact});
+        onSessionUsage = await savePin(persistentKey,providerId,connection.id,Date.now(),{reason,compact:options.compact,
+          clientApp:options.openCodeSession?'OpenCode':options.clientApp});
       }
       catch { log.warn('AUTH','Could not persist session assignment'); }
     }

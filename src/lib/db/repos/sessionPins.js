@@ -81,7 +81,7 @@ function addSample(pin, sample, reconcile) {
   pin.lastCache = samples.at(-1).ratio;
 }
 
-export async function savePin(key, provider, connectionId, now, {compact=false,reason}={}) {
+export async function savePin(key, provider, connectionId, now, {compact=false,reason,clientApp}={}) {
   const db = await getAdapter();
   let started, turn;
   db.transaction(() => {
@@ -95,6 +95,7 @@ export async function savePin(key, provider, connectionId, now, {compact=false,r
     }
     delete pin.releaseStatus;
     delete pin.limitKind;
+    if (clientApp) pin.clientApp=clientApp;
     write(db,key,{...pin,released:false,connectionId,updated:now,expiresAt:now+SESSION_ACCOUNT_PIN_TTL_MS});
     // INSERT OR REPLACE gives the latest assignment the newest rowid.
     if (!prev) db.run('DELETE FROM kv WHERE scope=? AND rowid IN (SELECT rowid FROM kv WHERE scope=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',[scope,scope,MAX_SESSION_PINS]);
@@ -126,7 +127,7 @@ export async function listPins(now = Date.now()) {
     .flatMap(({key,value})=>{
       const pin = JSON.parse(value);
       if (pin.released || pin.expiresAt <= now) return [];
-      return [{session:key.slice(0,12),provider:pin.provider,connectionId:pin.connectionId,
+      return [{session:key.slice(0,12),clientApp:pin.clientApp||null,provider:pin.provider,connectionId:pin.connectionId,
         cacheDrops:pin.cacheDrops || 0,changes:pin.changes || [],lastCache:pin.lastCache ?? null,
         updated:pin.updated,switches:pin.switches,cacheRatio:pin.input ? pin.cached/pin.input : null}];
     });

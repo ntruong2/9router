@@ -154,6 +154,29 @@ export function extractClientSessionId(headers, body, scope = "") {
     return fromBody || null;
 }
 
+// Account affinity has a stricter contract than upstream cache continuity. Never
+// turn a shared prompt cache key, a request id or message text into an account pin.
+export function routingSession(headers, body) {
+  const get=key=>headerValue(headers,key);
+  const openCode=get('x-opencode-session') || get('x-opencode-session-id');
+  if (openCode && !/[\x00-\x1f]/.test(openCode)) return {id:openCode,app:'OpenCode'};
+  const claude=get(CLAUDE_CODE_SESSION_HEADER) || extractClaudeCodeSession(body?.metadata?.user_id);
+  const antigravity=extractAntigravitySession(body);
+  const amp=get('x-amp-thread-id');
+  const ua=get('user-agent')||'';
+  const explicit=get('x-9router-app');
+  const known=[['Codex CLI',/\bcodex(?:[_ -]cli|_exec|_tui)\b/i],['Claude Code',/claude[-_ ](?:cli|code)/i],
+    ['Roo Code',/\broo[-_ ]?code\b/i],['Cursor',/\bcursor\b/i],['Cline',/\bcline\b/i],['Continue',/\bcontinue\b/i]];
+  const app=claude?'Claude Code':antigravity?'Antigravity':amp?'Amp':
+    known.find(([,re])=>re.test(ua))?.[0] || 'API';
+  const id=claude || antigravity || amp || get('x-conversation-id') || get('conversation-id') || get('conversation_id') ||
+    get('x-session-id') || get('session-id') || get('session_id') || normalizeSessionId(body?.conversation_id) || normalizeSessionId(body?.session_id);
+  if (!id || !normalizeSessionId(id) || /[\x00-\x1f]/.test(id)) return null;
+  const client=explicit || (app==='API' ? ua.split(/[\/ ]/)[0].toLowerCase() : '');
+  // Reserved internal namespace cannot be supplied via the OpenCode header.
+  return {id:`\x1fapp:${crypto.createHash('sha256').update(JSON.stringify([app,client,id])).digest('hex')}`,app};
+}
+
 function requestMessages(body) {
     if (Array.isArray(body?.messages)) return body.messages;
     if (Array.isArray(body?.input)) return body.input;

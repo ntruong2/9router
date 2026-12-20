@@ -301,11 +301,11 @@ export default function SpeedStatsTab() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-left text-xs tabular-nums">
                 <thead className="bg-bg-subtle text-text-secondary"><tr>
-                  {['Session','Provider','Current account','Switches','Cached input','Last routed'].map((label,i)=><th key={label} scope="col" className={`px-4 py-2 ${i>=3?'text-right':''}`}>{label}</th>)}
+                  {['App / session','Provider','Current account','Switches','Cached input','Last routed'].map((label,i)=><th key={label} scope="col" className={`px-4 py-2 ${i>=3?'text-right':''}`}>{label}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-border text-text-primary">
                   {data.sessions.slice(0,sessionLimit).map(pin=><tr key={pin.session}>
-                    <td className="px-4 py-2 font-mono">{pin.session}</td><td className="px-4 py-2">{pin.provider}</td>
+                    <td className="px-4 py-2"><strong>{pin.clientApp || 'Unknown'}</strong><div className="font-mono text-text-secondary">{pin.session}</div></td><td className="px-4 py-2">{pin.provider}</td>
                     <td className="max-w-[240px] truncate px-4 py-2" title={pin.account}>{pin.account}</td>
                     <td className={`px-4 py-2 text-right ${pin.switches?'font-semibold text-amber-800 dark:text-amber-300':''}`}>{pin.switches}</td>
                     <td className="px-4 py-2 text-right">{fmtPct(pin.cacheRatio)}
