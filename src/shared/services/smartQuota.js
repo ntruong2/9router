@@ -244,6 +244,16 @@ export function rankConnectionsByQuotaHealth(connections = [], now = Date.now())
     });
 }
 
+export function resetPriority(rows, now) {
+  if (!rows.length) return 0;
+  if (rows.some(row => (getQuotaRemainingPercentage(row) ?? 100) <= 10)) return -1;
+  if (rows.some(row => getQuotaRemainingPercentage(row) == null)) return 0;
+  return Number(rows.some(row => {
+    const delay = Date.parse(row.resetAt) - now;
+    return delay > 0 && delay <= HOUR_MS / 2;
+  }));
+}
+
 export function getRecommendedConnection(connections = [], now = Date.now(), model = null, provider = null) {
   if (!model) return rankConnectionsByQuotaHealth(connections, now).find((item) => item.health.eligible)?.connection || null;
   const ranked = connections.map((connection, index) => {
@@ -254,9 +264,11 @@ export function getRecommendedConnection(connections = [], now = Date.now(), mod
           smartQuotaSnapshot: { ...connection.smartQuotaSnapshot, quotas: matchingRows },
         }, now)
       : getConnectionQuotaHealth(connection, now);
-    return { connection, health, index, hasMatch: matchingRows.length > 0 };
+    return { connection, health, index, hasMatch: matchingRows.length > 0,
+      reset: health.eligible ? resetPriority(matchingRows, now) : 0 };
   }).sort((a, b) => {
     if (a.health.eligible !== b.health.eligible) return a.health.eligible ? -1 : 1;
+    if (a.reset !== b.reset) return b.reset - a.reset;
     if (a.health.score !== b.health.score) return b.health.score - a.health.score;
     return (a.connection.priority || 999) - (b.connection.priority || 999) || a.index - b.index;
   });
