@@ -350,7 +350,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       requestedModel: requestedModel || model,
       paidFallback: { comboName: routing.comboName, isFallback: routing.isFallback === true || excludeConnectionIds.size > 0 },
       sessionId,
-      stableSession, openCodeSession,
+      stableSession, openCodeSession, compact:body._compact===true,
       reserveChatSlot: true,
     });
     if (request?.signal?.aborted) {
@@ -545,7 +545,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       )).shouldFallback;
 
     if (shouldFallback) {
-      if (provider === "codex" && sessionId) await clearProviderSessionPin(provider, sessionId, credentials.connectionId, !!credentials.onSessionUsage);
+      if (provider === "codex" && sessionId) await clearProviderSessionPin(provider, sessionId, credentials.connectionId, !!credentials.onSessionUsage, result.status);
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;

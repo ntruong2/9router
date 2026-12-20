@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { getAdapter } from '../driver.js';
+import { capture, recordSwitch, reconcileDrops, accountRef } from './codexHistory.js';
 import { SESSION_ACCOUNT_PIN_TTL_MS, MAX_SESSION_PINS } from '@/shared/services/sessionAccountPin.js';
 
 const scope = 'sessionPins';
@@ -21,12 +22,12 @@ export async function readPin(key, now) {
   return pin?.expiresAt > now && !pin.released ? pin.connectionId : null;
 }
 
-export async function releasePin(key, connectionId) {
+export async function releasePin(key, connectionId, status) {
   const db = await getAdapter();
   db.transaction(() => {
     const pin = read(db,key);
     if (pin && (!connectionId || pin.connectionId === connectionId)) {
-      write(db,key,{...pin,released:true});
+      write(db,key,{...pin,released:true,releaseStatus:Number.isInteger(status)?status:null});
     }
   });
 }
@@ -46,11 +47,12 @@ function prefixTags(key, body, model, connectionId) {
 }
 
 // Re-evaluate adjacent samples when overlapping requests finish out of order.
-function addSample(pin, sample) {
+function addSample(pin, sample, reconcile) {
   const samples = pin.samples ||= [];
   if (sample.turn <= (pin.closedTurn || 0)) return;
   samples.push(sample);
   samples.sort((a,b) => a.turn-b.turn);
+  reconcile?.(samples);
   pin.closedDrops ??= pin.cacheDrops || 0;
   pin.closedChanges ??= pin.changes || [];
   pin.cacheDrops = pin.closedDrops;
@@ -71,7 +73,7 @@ function addSample(pin, sample) {
   pin.lastCache = samples.at(-1).ratio;
 }
 
-export async function savePin(key, provider, connectionId, now) {
+export async function savePin(key, provider, connectionId, now, {compact=false,reason}={}) {
   const db = await getAdapter();
   let started, turn;
   db.transaction(() => {
@@ -80,6 +82,10 @@ export async function savePin(key, provider, connectionId, now) {
     if (pin.connectionId && pin.connectionId !== connectionId) pin.switches++;
     started = pin.started;
     turn = pin.turn = (pin.turn || 0) + 1;
+    if (provider==='codex' && pin.connectionId && pin.connectionId!==connectionId) {
+      capture(db,()=>recordSwitch(db,key,pin,connectionId,now,reason));
+    }
+    delete pin.releaseStatus;
     write(db,key,{...pin,released:false,connectionId,updated:now,expiresAt:now+SESSION_ACCOUNT_PIN_TTL_MS});
     // INSERT OR REPLACE gives the latest assignment the newest rowid.
     if (!prev) db.run('DELETE FROM kv WHERE scope=? AND rowid IN (SELECT rowid FROM kv WHERE scope=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',[scope,scope,MAX_SESSION_PINS]);
@@ -92,7 +98,12 @@ export async function savePin(key, provider, connectionId, now) {
     db.transaction(() => {
       const pin = read(db,key);
       if (pin?.started !== started) return;
-      if (tags) addSample(pin,{turn,tags,ratio:Math.min(1,cached/input)});
+      if (tags) {
+        const sample={turn,tags,ratio:Math.min(1,cached/input)};
+        if (provider==='codex') Object.assign(sample,{at:now,compact:!!compact,ref:accountRef(connectionId)});
+        addSample(pin,sample,provider==='codex' && (sample.ratio<0.5 || pin.samples?.at(-1)?.turn>turn)
+          ? samples=>capture(db,()=>reconcileDrops(db,key,started,samples,sample)) : undefined);
+      }
       pin.input += input;
       pin.cached += Math.min(input,cached);
       db.run('UPDATE kv SET value=? WHERE scope=? AND key=?',[JSON.stringify(pin),scope,key]);

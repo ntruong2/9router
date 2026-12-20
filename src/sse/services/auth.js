@@ -30,9 +30,9 @@ const sessionPins = globalThis[Symbol.for("9router.sessionAccountPins")] ||= cre
 const sessionLoad = globalThis[Symbol.for("9router.sessionLoad")] ||= createSessionLoadState();
 const imageLoad = globalThis[Symbol.for("9router.imageLoad")] ||= createImageLoadState();
 
-export async function clearProviderSessionPin(provider, sessionId, connectionId = null, persistent = false) {
+export async function clearProviderSessionPin(provider, sessionId, connectionId = null, persistent = false, status) {
   clearSessionPin(sessionPins, resolveProviderId(provider), sessionId, connectionId);
-  if (persistent) await releasePin(pinKey(resolveProviderId(provider),sessionId),connectionId)
+  if (persistent) await releasePin(pinKey(resolveProviderId(provider),sessionId),connectionId,status)
     .catch(() => log.warn('AUTH','Could not release stored session'));
 }
 
@@ -347,7 +347,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     if (sessionPinEnabled) pinConnection(sessionPins, providerId, options.sessionId, connection.id);
     let onSessionUsage;
     if (persistentKey) {
-      try { onSessionUsage = await savePin(persistentKey,providerId,connection.id,Date.now()); }
+      try {
+        const previous=pinnedSessionId && pinnedSessionId!==connection.id && connections.find(c=>c.id===pinnedSessionId);
+        const reason=previous && quotaAccountExclusion(previous,providerId,model,requestedModel,excludeSet);
+        onSessionUsage = await savePin(persistentKey,providerId,connection.id,Date.now(),{reason,compact:options.compact});
+      }
       catch { log.warn('AUTH','Could not persist session assignment'); }
     }
     const releaseChatSlot = balanceLoad

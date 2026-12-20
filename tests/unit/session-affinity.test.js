@@ -1,5 +1,6 @@
 import {it,expect,vi} from 'vitest';
 import {DatabaseSync} from 'node:sqlite';
+import {TABLES,buildCreateTableSql} from '@/lib/db/schema.js';
 import {getProviderCredentials,clearProviderSessionPin} from '@/sse/services/auth.js';
 import {SESSION_ACCOUNT_PIN_TTL_MS} from '@/shared/services/sessionAccountPin.js';
 const {accounts}=vi.hoisted(()=>({accounts:[{id:'first',name:'A'},{id:'second',name:'B'}]}));
@@ -8,6 +9,10 @@ vi.mock('@/lib/network/connectionProxy',()=>({resolveConnectionProxyConfig:async
 vi.mock('@/lib/db/driver.js',()=>({getAdapter:async()=>adapter}));
 const db=new DatabaseSync(':memory:');
 db.exec('CREATE TABLE kv(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))');
+for(const [name,t] of Object.entries(TABLES)) if(name.startsWith('codex')){
+  db.exec(buildCreateTableSql(name,t));
+  for(const sql of t.indexes) db.exec(sql);
+}
 const adapter={transaction:fn=>fn(),...Object.fromEntries(['all','get','run'].map(op=>[op,(sql,args=[])=>db.prepare(sql)[op](...args)]))};
 
 it('pins OpenCode across restart, switches once on exclusion and expires inactive sessions',async()=>{
@@ -60,5 +65,21 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   await newer({prompt_tokens:10000,cached_tokens:3000},body);
   await older({prompt_tokens:10000,cached_tokens:9000},body);
   expect((await listPins()).find(p=>p.session==='reverse')).toMatchObject({cacheDrops:1,lastCache:0.3,changes:['account']});
+  const events=kind=>adapter.all('SELECT data FROM codexEvents WHERE kind=? ORDER BY rowid',[kind]).map(r=>JSON.parse(r.data));
+  const before=events('drop').length;
+  const {releasePin}=await import('@/lib/db/repos/sessionPins.js');
+  const one=await savePin('secret','codex','first',Date.now());
+  const middle=await savePin('secret','codex','first',Date.now());
+  await releasePin('secret','first',429);
+  const last=await savePin('secret','codex','second',Date.now(),{compact:true});
+  expect(events('switch').at(-1).reason).toBe('HTTP 429');
+  expect(events('switch').some(e=>e.reason==='unknown')).toBe(true);
+  await last({prompt_tokens:10000,cached_tokens:3000},body);
+  await one({prompt_tokens:10000,cached_tokens:9000},body);
+  expect(events('drop').at(-1)).toMatchObject({before:0.9,after:0.3,compact:true});
+  expect(JSON.stringify(events('drop'))).not.toContain('secret');
+  await middle({prompt_tokens:10000,cached_tokens:6000},body);
+  expect(events('drop')).toHaveLength(before);
+  expect(adapter.get('SELECT sum(drops) n FROM codexHours').n).toBe(before);
   db.close();
 });

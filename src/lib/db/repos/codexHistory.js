@@ -7,6 +7,47 @@ const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex
 const account=id=>hash(['codex',id]).slice(0,16);
 const cleaned=new WeakMap();
 
+function event(db,key,started,turn,kind,at,details) {
+  const id=hash([key,started,turn,kind]);
+  const column=kind==='switch'?'switches':'drops';
+  if (!details) {
+    const old=db.get('SELECT at FROM codexEvents WHERE id=?',[id]);
+    if (!old) return;
+    db.run('DELETE FROM codexEvents WHERE id=?',[id]);
+    db.run(`UPDATE codexHours SET ${column}=${column}-1 WHERE hour=? AND bucket='events'`,[hourOf(old.at)]);
+    return;
+  }
+  const data=JSON.stringify({session:hash(key).slice(0,12),...details});
+  const existing=db.get('SELECT id FROM codexEvents WHERE id=?',[id]);
+  db.run('INSERT OR REPLACE INTO codexEvents(id,at,kind,data) VALUES(?,?,?,?)',[id,at,kind,data]);
+  if (!existing) db.run(`INSERT INTO codexHours(hour,bucket,${column}) VALUES(?,'events',1)
+    ON CONFLICT(hour,bucket) DO UPDATE SET ${column}=${column}+1`,[hourOf(at)]);
+}
+
+export function recordSwitch(db,key,pin,to,at,reason) {
+  const status=pin.releaseStatus;
+  const label=Number.isInteger(status) && status>=400 && status<=599 ? `HTTP ${status}` :
+    ['inactive','attempted','model-cooldown','model-disabled'].includes(reason) ? reason : 'unknown';
+  event(db,key,pin.started,pin.turn,'switch',at,{from:account(pin.connectionId),to:account(to),reason:label});
+}
+
+export function reconcileDrops(db,key,started,samples,sample) {
+  const pos=samples.indexOf(sample);
+  if (pos<0) return;
+  for (const i of [pos,pos+1]) {
+    const prev=samples[i-1], next=samples[i];
+    if (!prev || !next?.at || next.ratio>=0.5) continue;
+    if (prev.ratio<0.8 && i===pos) continue;
+    event(db,key,started,next.turn,'drop',next.at,prev.ratio<0.8 ? null : {
+      before:prev.ratio,after:next.ratio,compact:!!next.compact,
+      changes:Object.keys(next.tags).filter(k=>prev.tags[k]!==next.tags[k]),
+      account:next.ref,
+    });
+  }
+}
+
+export {account as accountRef};
+
 export function pruneHistory(db,now) {
   db.run('DELETE FROM codexSamples WHERE at < ?', [now-7*DAY]);
   db.run('DELETE FROM codexEvents WHERE at < ?', [now-7*DAY]);
