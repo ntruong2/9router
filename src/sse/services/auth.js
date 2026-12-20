@@ -226,8 +226,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     const settings = options.settings ?? await getSettings();
     const pinConfigured = isSessionPinEnabled(settings, providerId);
-    const autoPin = options.openCodeSession && typeof settings.sessionPin?.[providerId] !== 'boolean';
-    const sessionPinEnabled = options.sessionId && (pinConfigured || autoPin);
+    const sessionPinEnabled = options.sessionId && pinConfigured;
     const persistentKey = sessionPinEnabled && options.stableSession && pinKey(providerId,options.sessionId);
     // Smart load: in-flight requests are always tracked so the least-loaded account is preferred,
     // but a hard cap (queue, then 503) applies only when the provider has a configured limit.

@@ -16,10 +16,11 @@ for(const [name,t] of Object.entries(TABLES)) if(name.startsWith('codex')){
 const adapter={transaction:fn=>fn(),...Object.fromEntries(['all','get','run'].map(op=>[op,(sql,args=[])=>db.prepare(sql)[op](...args)]))};
 
 it('pins OpenCode across restart, switches once on exclusion and expires inactive sessions',async()=>{
-  const select=async(sessionId,exclude=null,settings={})=>getProviderCredentials('codex',exclude,'test',{sessionId,openCodeSession:true,stableSession:true,settings});
+  const select=async(sessionId,exclude=null,settings={sessionPin:{codex:true}})=>getProviderCredentials('codex',exclude,'test',{sessionId,openCodeSession:true,stableSession:true,settings});
+  expect((await select('no-setting',null,{})).onSessionUsage).toBeFalsy();
   const first=await select('api:scope:private');
   expect((await (await import('@/lib/db/repos/sessionPins.js')).listPins())[0].clientApp).toBe('OpenCode');
-  const reserve=()=>getProviderCredentials('codex',null,'test',{sessionId:'compact',openCodeSession:true,settings:{adaptiveConcurrency:{codex:true}},reserveChatSlot:true});
+  const reserve=()=>getProviderCredentials('codex',null,'test',{sessionId:'compact',openCodeSession:true,settings:{sessionPin:{codex:true},adaptiveConcurrency:{codex:true}},reserveChatSlot:true});
   const x=await reserve(), y=await reserve();
   expect(y.connectionId).toBe(x.connectionId);
   const waiting=await reserve();
@@ -88,7 +89,7 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   for(const [i,c] of accounts.entries()) Object.assign(c,{provider:'codex',priority:i+1,smartQuotaSnapshot:{fetchedAt:new Date(stamp).toISOString(),
     quotas:['session','weekly'].map(key=>({key,remainingPercentage:i?45:95,resetAt:new Date(stamp+7200000).toISOString()}))}});
   const routeSession=async sessionId=>{
-    const creds=await getProviderCredentials('codex',null,'test',{sessionId,stableSession:true,openCodeSession:true,reserveChatSlot:true,settings:{smartQuotaUse:true}});
+    const creds=await getProviderCredentials('codex',null,'test',{sessionId,stableSession:true,openCodeSession:true,reserveChatSlot:true,settings:{smartQuotaUse:true,sessionPin:{codex:true}}});
     creds.releaseChatSlot();return creds.connectionId;
   };
   const pins=globalThis[Symbol.for('9router.sessionAccountPins')];

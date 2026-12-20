@@ -4,9 +4,15 @@ import {
   getPinnedConnectionId,
   pinConnection,
   clearSessionPin,
+  isSessionPinEnabled,
 } from "@/shared/services/sessionAccountPin.js";
 
 describe("session account pin", () => {
+  it('maps legacy OpenCode-only settings to ON for all clients and respects explicit OFF',()=>{
+    expect(isSessionPinEnabled({sessionPin:{codex:'opencode'}},'codex')).toBe(true);
+    expect(isSessionPinEnabled({sessionPin:{codex:false},codexSessionPin:true},'codex')).toBe(false);
+    expect(isSessionPinEnabled({},'claude')).toBe(false);
+  });
   let state;
 
   beforeEach(() => { state = createSessionPinState(); });

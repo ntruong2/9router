@@ -3,7 +3,7 @@ export const MAX_SESSION_PINS = 4096;
 
 export function isSessionPinEnabled(settings, provider) {
   const enabled = settings?.sessionPin?.[provider];
-  if (enabled === 'opencode') return false;
+  if (enabled === 'opencode') return true; // Legacy enabled setting, now applies to all apps.
   return typeof enabled === "boolean" ? enabled : provider === "codex" && settings?.codexSessionPin === true;
 }
 

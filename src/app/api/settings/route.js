@@ -97,7 +97,7 @@ export async function PATCH(request) {
       return NextResponse.json({ error: "codexSessionPin must be a boolean" }, { status: 400 });
     }
     for (const [key, isValid, description] of [
-      ["sessionPin", (value) => typeof value === "boolean" || value === 'opencode', "booleans or opencode"],
+      ["sessionPin", (value) => typeof value === "boolean", "booleans"],
       ['groupSessions', value => typeof value === 'boolean', 'booleans'],
       ['adaptiveConcurrency', value => typeof value === 'boolean', 'booleans'],
       ["sessionMaxConcurrent", (value) => value === null || (Number.isInteger(value) && value >= 1 && value <= MAX_SESSION_CONCURRENCY),

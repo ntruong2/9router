@@ -852,7 +852,7 @@ export default function ProviderLimits() {
 
   const toggleSessionPin = useCallback(async (provider) => {
     const previous = sessionPin[provider];
-    const next = previous === true ? false : previous === false ? 'opencode' : true;
+    const next = previous !== true;
     setSessionPin((current) => ({ ...current, [provider]: next }));
     try {
       const response = await fetch("/api/settings", {
@@ -1417,19 +1417,19 @@ export default function ProviderLimits() {
             <button
               type="button"
               onClick={() => toggleSessionPin(providerFilter)}
-              aria-pressed={typeof sessionPin[providerFilter] === 'boolean' ? sessionPin[providerFilter] : 'mixed'}
+              aria-pressed={sessionPin[providerFilter] === true}
               className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${sessionPin[providerFilter] === true ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
               title={`Keep each ${providerLabel(providerFilter)} session on one account until failover`}
             >
               <span className="material-symbols-outlined text-[14px]">push_pin</span>
-              <span>Pin: {sessionPin[providerFilter] === true ? 'All' : sessionPin[providerFilter] === false ? 'Off' : 'OpenCode only'}</span>
+              <span>Pin: {sessionPin[providerFilter] === true ? 'ON' : 'OFF'}</span>
             </button>
           )}
 
           {providerFilter !== 'all' && <div className="flex flex-wrap gap-3 text-xs text-text-primary">
             {Object.entries({groupSessions:'Group sessions',adaptiveConcurrency:'Adaptive limit'}).map(([key,label])=>
               <label key={key} className="flex items-center gap-1.5" title={key==='groupSessions' ? 'Prefer a healthy account with one pinned session when starting another.' : 'Halve the limit after 3 overloads in a minute. Default: 2. Set a number to replace explicit unlimited.'}>
-                <input type="checkbox" disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]===false)} checked={!!routingFlags[key]?.[providerFilter]} onChange={()=>toggleRoutingFlag(key,providerFilter)} />{label}
+                <input type="checkbox" disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]!==true)} checked={!!routingFlags[key]?.[providerFilter]} onChange={()=>toggleRoutingFlag(key,providerFilter)} />{label}
               </label>)}
             {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
           </div>}
