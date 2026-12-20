@@ -84,7 +84,7 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   expect(events('drop')).toHaveLength(before);
   expect(adapter.get('SELECT sum(drops) n FROM codexHours').n).toBe(before);
   const stamp=Date.now();
-  for(const [i,c] of accounts.entries()) Object.assign(c,{provider:'codex',priority:1,smartQuotaSnapshot:{fetchedAt:new Date(stamp).toISOString(),
+  for(const [i,c] of accounts.entries()) Object.assign(c,{provider:'codex',priority:i+1,smartQuotaSnapshot:{fetchedAt:new Date(stamp).toISOString(),
     quotas:['session','weekly'].map(key=>({key,remainingPercentage:i?45:95,resetAt:new Date(stamp+7200000).toISOString()}))}});
   const routeSession=async sessionId=>{
     const creds=await getProviderCredentials('codex',null,'test',{sessionId,stableSession:true,openCodeSession:true,reserveChatSlot:true,settings:{smartQuotaUse:true}});

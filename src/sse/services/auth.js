@@ -5,7 +5,7 @@ import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
-import { recoverCodexRateLimitLocks, refreshCodexAfter429 } from "./codexQuotaRecovery.js";
+import { recoverCodexRateLimitLocks, refreshCodexAfter429, codexWindowAvailable, lockGuard } from "./codexQuotaRecovery.js";
 import { recoverClaudeRateLimitLocks, isClaudeUsageAvailable } from "./claudeQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
@@ -422,7 +422,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
  * @param {string|null} retryAfter - Upstream Retry-After header
  * @returns {{ shouldFallback: boolean, cooldownMs: number }}
  */
-export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null, retryAfter = null) {
+export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null, retryAfter = null, limitKind) {
   if (!connectionId || connectionId === "noauth") return { shouldFallback: false, cooldownMs: 0 };
   let conn, backoffLevel;
 
@@ -462,6 +462,11 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
   const lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
+  const lockKey = Object.keys(lockUpdate)[0];
+  if (provider==='codex') {
+    lockUpdate[`codexLimit_${lockKey.slice(MODEL_LOCK_PREFIX.length)}`]=status===429
+      ? (['rate','quota'].includes(limitKind)?limitKind:'unknown') : 'other';
+  }
 
   const lockedConnection = await updateProviderConnection(connectionId, {
     ...lockUpdate,
@@ -473,7 +478,6 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
   });
 
   if (status===429 && provider==='codex') void refreshCodexAfter429(lockedConnection);
-  const lockKey = Object.keys(lockUpdate)[0];
   const connName = conn?.displayName || conn?.name || conn?.email || connectionId.slice(0, 8);
   log.warn("AUTH", `${connName} locked ${lockKey} for ${Math.round(cooldownMs / 1000)}s [${status}]`);
 
@@ -581,7 +585,7 @@ export async function releaseRateLimitFromUsage(connectionId, usage, readStarted
   const activeLocks = lockKeys.filter((k) => new Date(conn[k]).getTime() > now);
   let released;
   if (activeLocks.length) {
-    released = activeLocks.filter((k) => isLockReleasedByUsage(conn.provider, usage, k));
+    released = activeLocks.filter((k) => conn.provider==='codex' ? codexWindowAvailable(conn,usage,k) : isLockReleasedByUsage(conn.provider, usage, k));
     if (released.length === 0) return false;
   } else {
     // Locks already expired but the 429 status stayed: clear it only when usage proves capacity.
@@ -596,7 +600,9 @@ export async function releaseRateLimitFromUsage(connectionId, usage, readStarted
   if (released.length === activeLocks.length) {
     Object.assign(update, { testStatus: "active", lastError: null, errorCode: null, lastErrorAt: null, backoffLevel: 0 });
   }
-  await updateProviderConnection(conn.id, update);
+  if (conn.provider==='codex') {
+    if (await updateProviderConnection(conn.id,update,lockGuard(conn))===null) return false;
+  } else await updateProviderConnection(conn.id, update);
   log.info("AUTH", `${conn.provider} | usage shows quota available, released ${released.length || "stale"} 429 lock(s) for ${conn.id?.slice(0, 8)}`);
   return true;
 }

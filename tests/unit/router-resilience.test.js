@@ -14,12 +14,13 @@ const at = minutes => new Date(now + minutes * 60000).toISOString();
 const snapshot = (minutes,remainingPercentage) => ({fetchedAt:at(minutes),quotas:['session','weekly'].map(key=>({key,remainingPercentage,resetAt:at(90)}))});
 const a = {id:'a',provider:'codex',smartQuotaSnapshot:snapshot(0,40)};
 const b = {...a,id:'b'};
-it('avoids near depletion only with a fresh, same-priority, model-matched alternative',async()=>{
+it('avoids near depletion with fresh model-matched alternatives in priority order',async()=>{
   const {preferRunway}=await import('@/shared/services/routerHealth.js');
   const risk={...a,quotaEst:{session:now+3600000}};
   const pick=(alt,base=risk)=>preferRunway(base,[base,alt],'test',now);
   expect(pick(b)).toBe(b);
-  expect(pick({...b,priority:2})).toBe(risk);
+  const second={...b,priority:2};
+  expect(preferRunway(risk,[risk,{...b,id:'third',priority:3},second],'test',now)).toBe(second);
   expect(pick({...b,smartQuotaSnapshot:snapshot(-11,80)})).toBe(risk);
   expect(pick({...b,smartQuotaSnapshot:snapshot(0,5)})).toBe(risk);
   expect(pick({...b,quotaEst:risk.quotaEst})).toBe(risk);

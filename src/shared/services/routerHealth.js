@@ -71,12 +71,13 @@ export function preferRunway(selected,candidates,model,now) {
   const current=quota(selected,model,now);
   if (current.health.stale || !nearDepletion(selected,current.rows,now)) return selected;
   const alternatives=candidates.filter(c=>{
-    if ((c.priority||999)!==(selected.priority||999)) return false;
     const {rows,health}=quota(c,model,now);
     return health.eligible && health.remainingPercentage>10 && rows.length>=2 &&
       rows.every(row=>Date.parse(row.resetAt)>now) && !nearDepletion(c,rows,now);
   });
-  return getRecommendedConnection(alternatives,now,model,'codex') || selected;
+  // Repository priority is an ordinal, normally unique. Keep its order among healthy peers.
+  const best=alternatives.reduce((p,c)=>Math.min(p,c.priority||999),Infinity);
+  return getRecommendedConnection(alternatives.filter(c=>(c.priority||999)===best),now,model,'codex') || selected;
 }
 
 export function chooseShared(candidates,baseline,counts,model,requestedModel,now) {

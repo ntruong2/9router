@@ -11,7 +11,7 @@
 
 import { getProviderConnections, updateProviderConnection } from "@/lib/localDb";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
-import { isModelLockActive, buildClearModelLocksUpdate } from "open-sse/services/accountFallback.js";
+import { isModelLockActive, MODEL_LOCK_PREFIX } from "open-sse/services/accountFallback.js";
 import { getCodexUsage } from "open-sse/services/usage.js";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import * as log from "../utils/logger.js";
@@ -33,6 +33,27 @@ function buildProxyOptions(config) {
 }
 
 const inFlight=new Set();
+export function lockGuard(conn) {
+  return {expectedLocks:Object.fromEntries(Object.entries(conn).filter(([key])=>
+    key.startsWith(MODEL_LOCK_PREFIX) || key.startsWith('codexLimit_') || key==='lastErrorAt' || key==='errorCode'))};
+}
+
+export function codexWindowAvailable(conn,usage,key) {
+  const model=key.slice(MODEL_LOCK_PREFIX.length);
+  const kind=conn[`codexLimit_${model}`];
+  if (kind && kind!=='quota') return false;
+  const family=/(?:^|-)spark(?:-|$)/i.test(model)?'spark':/(?:^|-)review(?:-|$)/i.test(model)?'review':'';
+  const flag=family?`${family}LimitReached`:'limitReached';
+  const prefix=family?`${family}_`:'';
+  if (usage?.[flag]!==false) return false;
+  const windows=['session','weekly'].map(k=>usage.quotas?.[prefix+k]).filter(Boolean);
+  if (!windows.length) return !kind && !family;
+  return windows.every(q=>{
+    const left=q.remainingPercentage??q.remaining??(q.total-q.used);
+    return Number.isFinite(left)?left>0:!kind && !family;
+  });
+}
+
 async function probeConnection(conn, refreshOnly=false) {
   const now=Date.now();
   if (inFlight.has(conn.id) || now-(probeTimes.get(conn.id)??-Infinity)<PROBE_TTL_MS) return false;
@@ -57,14 +78,13 @@ async function probeConnection(conn, refreshOnly=false) {
     if (smartQuotaSnapshot) await updateProviderConnection(connection.id,{smartQuotaSnapshot});
     // A nonempty balance cannot disprove a fresh requests-per-minute rejection.
     if (refreshOnly) return false;
-    // A non-OK usage response carries a message, not limitReached. Treat any
-    // answer other than an explicit "not limited" as a reason to keep the lock.
-    if (usage?.limitReached !== false) return false;
-
-    await updateProviderConnection(connection.id, {
-      testStatus: "active",
-      ...buildClearModelLocksUpdate(connection),
-    });
+    if (!usage || usage.message) return false;
+    const active=Object.keys(conn).filter(k=>k.startsWith(MODEL_LOCK_PREFIX) && Date.parse(conn[k])>Date.now());
+    const released=active.filter(k=>codexWindowAvailable(conn,usage,k));
+    if (!released.length) return false;
+    const update=Object.fromEntries(released.map(k=>[k,null]));
+    if (released.length===active.length) Object.assign(update,{testStatus:'active',lastError:null,errorCode:null,lastErrorAt:null,backoffLevel:0});
+    if (await updateProviderConnection(connection.id,update,lockGuard(conn))===null) return false;
     log.info("AUTH", `codex | upstream usage reset detected, cleared locks for ${connection.id?.slice(0, 8)}`);
     return true;
   } catch (error) {

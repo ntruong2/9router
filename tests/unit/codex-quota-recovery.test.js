@@ -79,6 +79,13 @@ beforeEach(() => {
 });
 
 describe("Codex usage lock recovery", () => {
+  it('does not release an RPM lock or exhausted Spark on normal quota availability',async()=>{
+    const {recoverCodexRateLimitLocks}=await import('@/sse/services/codexQuotaRecovery.js');
+    mocks.getCodexUsage.mockResolvedValue({limitReached:false,sparkLimitReached:true});
+    const conn=lockedConnection({['codexLimit_'+MODEL]:'rate','modelLock_gpt-spark':LOCK_UNTIL});
+    expect(await recoverCodexRateLimitLocks('codex',MODEL,[conn])).toBe(false);
+    expect(mocks.updateProviderConnection).not.toHaveBeenCalled();
+  });
   it('shares the 180s budget with recovery and saves quota without unlocking on immediate 429 checks',async()=>{
     const locked=lockedConnection();
     mocks.getCodexUsage.mockResolvedValue({limitReached:false,quotas:{session:{remaining:75,total:100,used:25}}});
@@ -99,7 +106,7 @@ describe("Codex usage lock recovery", () => {
     expect(mocks.updateProviderConnection).toHaveBeenCalledWith("codex-1", expect.objectContaining({
       testStatus: "active",
       [`modelLock_${MODEL}`]: null,
-    }));
+    }),expect.objectContaining({expectedLocks:expect.any(Object)}));
   });
 
   it("keeps the lock while upstream still reports the limit", async () => {
@@ -164,6 +171,6 @@ describe("Codex usage lock recovery", () => {
     expect(credentials).toMatchObject({ connectionId: "codex-1", availableAccountCount: 1 });
     expect(mocks.updateProviderConnection).toHaveBeenCalledWith("codex-1", expect.objectContaining({
       testStatus: "active",
-    }));
+    }),expect.objectContaining({expectedLocks:expect.any(Object)}));
   });
 });

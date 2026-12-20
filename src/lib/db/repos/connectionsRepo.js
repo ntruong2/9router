@@ -283,13 +283,18 @@ export async function createProviderConnection(data) {
 }
 
 // Critical: OAuth refresh token race — atomic merge inside transaction
-export async function updateProviderConnection(id, data, { expectedRefreshToken } = {}) {
+export async function updateProviderConnection(id, data, { expectedRefreshToken, expectedLocks } = {}) {
   const db = await getAdapter();
   let result;
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
     if (!row) { result = null; return; }
     const existing = rowToConn(row);
+    if (expectedLocks && (Object.entries(expectedLocks).some(([k,v])=>existing[k]!==v) ||
+        Object.keys(existing).some(k=>k.startsWith('modelLock_') && existing[k] && !Object.hasOwn(expectedLocks,k)))) {
+      result=null;
+      return;
+    }
     if (expectedRefreshToken && existing.refreshToken !== expectedRefreshToken) {
       result = null;
       return;

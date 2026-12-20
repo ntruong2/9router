@@ -28,7 +28,8 @@ vi.mock("@/sse/services/antigravityQuota.js", () => ({
   getAntigravityQuotaCache: () => new Map(),
   getAntigravityModelQuota: () => null,
 }));
-vi.mock("@/sse/services/codexQuotaRecovery.js", () => ({
+vi.mock("@/sse/services/codexQuotaRecovery.js", async (importOriginal) => ({
+  ...await importOriginal(),
   recoverCodexRateLimitLocks: mocks.recoverCodexRateLimitLocks,
 }));
 vi.mock("@/sse/services/claudeQuotaRecovery.js", async (importOriginal) => ({
@@ -129,7 +130,7 @@ describe("background Claude/Codex lock probe", () => {
     mocks.getSettings.mockResolvedValue({});
     mocks.recoverClaudeRateLimitLocks.mockResolvedValue(false);
     expect((await getProviderCredentials("claude", null, "claude-sonnet-5-5")).connectionId).toBe("ok");
-    expect(mocks.recoverClaudeRateLimitLocks).toHaveBeenCalledWith("claude", "claude-sonnet-5-5");
+    expect(mocks.recoverClaudeRateLimitLocks).toHaveBeenCalledWith("claude", "claude-sonnet-5-5",[expect.objectContaining({id:'ok'})]);
   });
 
   it("does not probe providers without a recovery hook", async () => {

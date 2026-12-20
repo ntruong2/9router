@@ -542,6 +542,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       : (await markAccountUnavailable(
         credentials.connectionId, result.status, result.error, provider, model,
         resetsAtMs, result.response?.headers.get("Retry-After"),
+        ...(provider==='codex' && result.status===429 && result.limitKind ? [result.limitKind] : []),
       )).shouldFallback;
 
     if (shouldFallback) {

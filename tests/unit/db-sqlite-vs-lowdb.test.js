@@ -25,6 +25,21 @@ afterAll(async () => {
 });
 
 describe("DB SQLite layer — public API parity", () => {
+  it('rejects stale lock clears and routes around a short forecast with repository priorities',async()=>{
+    const a=await sqliteDb.createProviderConnection({provider:'codex',authType:'apikey',name:'alpha',apiKey:'a'});
+    const b=await sqliteDb.createProviderConnection({provider:'codex',authType:'apikey',name:'beta',apiKey:'b'});
+    try {
+      const now=Date.now();
+      const smartQuotaSnapshot={fetchedAt:new Date(now).toISOString(),quotas:['session','weekly'].map(key=>({key,remainingPercentage:60,resetAt:new Date(now+7200000).toISOString()}))};
+      const {preferRunway}=await import('@/shared/services/routerHealth.js');
+      const first={...a,smartQuotaSnapshot,quotaEst:{session:now+600000}};
+      expect(a.priority).not.toBe(b.priority);
+      expect(preferRunway(first,[first,{...b,smartQuotaSnapshot}],'test',now).id).toBe(b.id);
+      await sqliteDb.updateProviderConnection(a.id,{modelLock_test:'new'});
+      expect(await sqliteDb.updateProviderConnection(a.id,{modelLock_test:null},{expectedLocks:{modelLock_test:'old'}})).toBeNull();
+      expect((await sqliteDb.getProviderConnectionById(a.id)).modelLock_test).toBe('new');
+    } finally {await sqliteDb.deleteProviderConnection(a.id);await sqliteDb.deleteProviderConnection(b.id);}
+  });
   it('adds history tables to a version 2 database without changing existing settings',async()=>{
     const db=(await import('@/lib/db/driver.js')).getAdapterSync();
     const before=await sqliteDb.getSettings();

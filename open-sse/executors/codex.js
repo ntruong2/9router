@@ -540,7 +540,7 @@ export class CodexExecutor extends BaseExecutor {
         const codes = [err?.type, err?.code];
         if (codes.some(code => ['usage_limit_reached','insufficient_quota','quota_exceeded'].includes(code))) limitKind='quota';
         else if (codes.some(code => ['rate_limit_error','rate_limit_exceeded'].includes(code))) limitKind='rate';
-        if (err?.type === "usage_limit_reached") {
+        if (codes.includes('usage_limit_reached')) {
           const now = Date.now();
           let resetsAtMs = null;
           if (typeof err.resets_at === "number" && err.resets_at > 0) {
