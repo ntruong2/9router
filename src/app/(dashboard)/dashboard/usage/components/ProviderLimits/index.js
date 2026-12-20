@@ -5,6 +5,7 @@ import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
 import RoutingSettings from './RoutingSettings';
+import { currentTotals } from './routingPatch';
 import Toggle from "@/shared/components/Toggle";
 import Tooltip from "@/shared/components/Tooltip";
 import { useDialogBehavior } from "@/shared/components/Modal";
@@ -1035,6 +1036,7 @@ export default function ProviderLimits() {
   const selectedProviderLabel =
     providerFilter === "all" ? "All providers" : providerLabel(providerFilter);
   const hasEligibleConnections = totals.eligibleConnections > 0;
+  const counts=currentTotals(totals,connections,quotaData);
   const hasVisibleConnections = sortedConnections.length > 0;
   const emptyState = getConnectionsEmptyMessage(
     totals,
@@ -1198,13 +1200,13 @@ export default function ProviderLimits() {
           <button type="button" className="flex size-11 items-center justify-center rounded-xl text-text-primary lg-inset hover:bg-primary/10 disabled:opacity-50" disabled={!settingsReady} aria-label="Routing settings" title="Routing settings" onClick={()=>setSettingsOpen(true)}><span className="material-symbols-outlined text-[21px]">tune</span></button>
           <div className="col-span-3 flex items-center gap-3 text-xs tabular-nums text-text-secondary sm:ml-auto" title="Latest saved quota across this provider, including disabled accounts">
             <strong className="text-text-primary">{totals.providerFilteredConnections} accounts</strong>
-            <span className="text-emerald-700 dark:text-emerald-300">{totals.available??'—'} available</span>
-            <span>{totals.empty??'—'} empty</span>
+            <span className="text-emerald-700 dark:text-emerald-300">{counts.available??'—'} available</span>
+            <span>{counts.empty??'—'} empty</span>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <details className="relative order-last ml-auto">
-            <summary aria-label="Bulk actions" className="flex size-11 cursor-pointer list-none items-center justify-center rounded-xl hover:bg-bg-subtle [&::-webkit-details-marker]:hidden"><span className="material-symbols-outlined">more_horiz</span></summary>
+            <summary aria-label="Bulk actions" className="flex size-11 cursor-pointer list-none items-center justify-center rounded-xl hover:bg-bg-subtle [&::-webkit-details-marker]:hidden"><span aria-hidden="true" className="text-xl leading-none">•••</span></summary>
             <div className="absolute right-0 z-30 w-56 rounded-xl border border-border bg-surface p-2 shadow-lg">
               <p className="px-3 py-1 text-xs text-text-secondary">Current page only</p>
           {/* Bulk: disable depleted */}
@@ -1454,7 +1456,7 @@ export default function ProviderLimits() {
                     <button type="button" aria-label={`Account actions: ${getConnectionLabel(conn)||providerLabel(conn.provider)}`}
                       className="flex size-11 items-center justify-center rounded-xl hover:bg-bg-subtle" aria-expanded={actionsFor===conn.id}
                       onClick={()=>setActionsFor(actionsFor===conn.id?null:conn.id)}>
-                      <span className="material-symbols-outlined">more_horiz</span>
+                      <span aria-hidden="true" className="text-xl leading-none">•••</span>
                     </button>
                     <div className="inline-flex min-h-11 items-center" title={isInactive?'Enable connection':'Disable connection'}>
                       <Toggle size="sm" checked={conn.isActive??true} disabled={rowBusy} onChange={value=>handleToggleConnectionActive(conn.id,value)} />

@@ -94,6 +94,16 @@ it('pins OpenCode across restart, switches once on exclusion and expires inactiv
   const pins=globalThis[Symbol.for('9router.sessionAccountPins')];
   pins.clear();
   expect(await routeSession('previous')).toBe('first');
+  const {pinKey,readPin}=await import('@/lib/db/repos/sessionPins.js');
+  const oldKey=pinKey('codex','claude:abc');
+  const newKey=pinKey('codex','ses_mixed');
+  await savePin(oldKey,'codex','second',Date.now());
+  expect(await readPin(newKey,Date.now(),oldKey)).toBe('second');
+  expect(await readPin(oldKey,Date.now())).toBeNull();
+  expect(await readPin(newKey,Date.now())).toBe('second');
+  const otherKey=pinKey('codex','claude:def');
+  await savePin(otherKey,'codex','first',Date.now(),{clientApp:'Claude Code'});
+  expect(await readPin(pinKey('codex','ses_other'),Date.now(),otherKey)).toBeNull();
   accounts[0].quotaEst={session:stamp+600000};
   pins.clear();
   expect(await routeSession('new')).toBe('second');

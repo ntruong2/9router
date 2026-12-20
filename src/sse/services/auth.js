@@ -239,7 +239,10 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     const balanceImageLoad = options.reserveImageSlot === true;
     let pinnedSessionId = sessionPinEnabled ? getPinnedConnectionId(sessionPins, providerId, options.sessionId) : null;
     if (persistentKey) {
-      try { pinnedSessionId = await readPin(persistentKey,Date.now()); }
+      try {
+        const legacy=options.openCodeSession && options.legacyOpenCodeSession;
+        pinnedSessionId = await readPin(persistentKey,Date.now(),legacy ? pinKey(providerId,legacy) : null);
+      }
       catch { log.warn('AUTH','Session storage unavailable; using local pin'); }
     }
     if (options.paidFallback && settings.paidFallback?.enabled === true) {

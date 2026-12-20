@@ -17,8 +17,18 @@ function write(db, key, pin) {
   db.run('INSERT OR REPLACE INTO kv(scope,key,value) VALUES(?,?,?)', [scope,key,JSON.stringify(pin)]);
 }
 
-export async function readPin(key, now) {
-  const pin = read(await getAdapter(), key);
+export async function readPin(key, now, legacyKey=null) {
+  const db=await getAdapter();
+  let pin=read(db,key);
+  if (!pin && legacyKey && legacyKey!==key) db.transaction(()=>{
+    pin=read(db,key);
+    if (pin) return;
+    const old=read(db,legacyKey);
+    if (!old || old.clientApp || old.released || old.expiresAt<=now) return;
+    pin={...old,clientApp:'OpenCode',samples:[],closedDrops:old.cacheDrops||0,closedChanges:old.changes||[]};
+    write(db,key,pin);
+    db.run('DELETE FROM kv WHERE scope=? AND key=?',[scope,legacyKey]);
+  });
   return pin?.expiresAt > now && !pin.released ? pin.connectionId : null;
 }
 

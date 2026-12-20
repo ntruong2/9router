@@ -1,4 +1,5 @@
 import { handleChat } from "@/sse/handlers/chat.js";
+import { routingSession } from 'open-sse/utils/sessionManager.js';
 import {
   clearAccountError,
   getProviderCredentials,
@@ -100,11 +101,12 @@ export async function POST(request, { params }) {
     // Create new request with converted body
     const newRequest = new Request(request.url, {
       method: "POST",
+      signal: request.signal,
       headers: request.headers,
       body: JSON.stringify(convertedBody),
     });
 
-    const response = await handleChat(newRequest);
+    const response = await handleChat(newRequest,null,{originalIdentity:routingSession(request.headers,body)});
 
     if (stream) {
       // Transform OpenAI SSE => Gemini SSE on the fly.

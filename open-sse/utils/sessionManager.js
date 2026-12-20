@@ -159,7 +159,10 @@ export function extractClientSessionId(headers, body, scope = "") {
 export function routingSession(headers, body) {
   const get=key=>headerValue(headers,key);
   const openCode=get('x-opencode-session') || get('x-opencode-session-id');
-  if (openCode && !/[\x00-\x1f]/.test(openCode)) return {id:openCode,app:'OpenCode'};
+  if (openCode && !/[\x00-\x1f]/.test(openCode) && !/^api:/.test(openCode)) {
+    const legacy=extractClientSessionId(headers,body);
+    return {id:openCode,app:'OpenCode',legacy:legacy!==openCode?legacy:null};
+  }
   const claude=get(CLAUDE_CODE_SESSION_HEADER) || extractClaudeCodeSession(body?.metadata?.user_id);
   const antigravity=extractAntigravitySession(body);
   const amp=get('x-amp-thread-id');

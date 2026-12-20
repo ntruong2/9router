@@ -6,7 +6,6 @@ import {
   clearProviderSessionPin,
   markAccountUnavailable,
   clearAccountError,
-  extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
@@ -30,7 +29,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
+import { extractClientApiKey, getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { releaseAfterEventStream, SESSION_QUEUE_TIMEOUT_MS } from "@/shared/services/sessionLoad.js";
 import { recordAttempt } from "@/shared/services/liveSpeed.js";
@@ -59,7 +58,7 @@ function getClaudeCompactModel({ headers, endpoint }, body) {
  * Supports: OpenAI, Claude, Gemini, OpenAI Responses API formats
  * Format detection and translation handled by translator
  */
-export async function handleChat(request, clientRawRequest = null, { compact = false } = {}) {
+export async function handleChat(request, clientRawRequest = null, { compact = false, originalIdentity } = {}) {
   const routeStart = performance.now();
   let body;
   try {
@@ -96,14 +95,14 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
     delete headers[CLAUDE_COMPACT_HEADER];
     clientRawRequest = { ...clientRawRequest, headers };
   }
-  const rawSessionId = routingSession(clientRawRequest?.headers,body)?.id;
+  const identity = originalIdentity ?? routingSession(clientRawRequest?.headers,body);
 
   // Request summary is emitted as the unified "▶" line in chatCore (has fmt/thinking/account)
 
   // Log API key (masked)
   const authHeader = request.headers.get("Authorization");
-  const apiKey = extractApiKey(request);
-  const sessionId = scopeSessionId(rawSessionId, apiKey);
+  const apiKey = extractClientApiKey(request);
+  const sessionId = scopeSessionId(identity?.id, apiKey);
   if (authHeader && apiKey) {
     const masked = log.maskKey(apiKey);
     log.debug("AUTH", `API Key: ${masked}`);
@@ -172,7 +171,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
             const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
             cleanRawReq = { ...clientRawRequest, body: cleanBody };
           }
-          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { settings, routeStart, comboName: modelStr, isFallback: true });
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, null, { identity, settings, routeStart, comboName: modelStr, isFallback: true });
         },
         log,
         comboName: modelStr,
@@ -189,7 +188,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
       models: augmentedModels,
       onAttempt: withCapacityAdapterStripping(
         (b, m, fallback) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, {
-          settings, routeStart, comboName: modelStr, isFallback: fallback || m !== comboModels[0],
+          identity, settings, routeStart, comboName: modelStr, isFallback: fallback || m !== comboModels[0],
         }),
         adapterAdded
       ),
@@ -223,7 +222,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
       body,
       models: soloAugmented,
       onAttempt: withCapacityAdapterStripping(
-        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { settings, routeStart, isFallback: m !== modelStr }),
+        (b, m) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, null, { identity, settings, routeStart, isFallback: m !== modelStr }),
         adapterAdded
       ),
       log,
@@ -232,7 +231,7 @@ export async function handleChat(request, clientRawRequest = null, { compact = f
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, { settings, routeStart });
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, contextMarker ? `${modelStr.slice(modelStr.indexOf("/") + 1)}[${contextMarker}]` : null, { identity, settings, routeStart });
 }
 
 /**
@@ -242,8 +241,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const chatSettings = routing.settings;
   if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
   const modelInfo = await getModelInfo(modelStr);
-  const headers = clientRawRequest?.headers;
-  const identity=routingSession(headers,body);
+  const identity=routing.identity;
   const sessionId=scopeSessionId(identity?.id,apiKey);
   const stableSession=!!identity;
   const openCodeSession=identity?.app==='OpenCode';
@@ -350,6 +348,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       paidFallback: { comboName: routing.comboName, isFallback: routing.isFallback === true || excludeConnectionIds.size > 0 },
       sessionId,
       stableSession, openCodeSession, clientApp:identity?.app, compact:body._compact===true,
+      legacyOpenCodeSession:scopeSessionId(identity?.legacy,apiKey),
       reserveChatSlot: true,
     });
     if (request?.signal?.aborted) {

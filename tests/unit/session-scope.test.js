@@ -71,13 +71,30 @@ vi.mock("@/sse/services/model.js", () => ({
   getComboModels: async () => null,
   getModelInfo: async () => ({ provider: "codex", model: "test" }),
 }));
-vi.mock("@/sse/services/keyAccess.js", () => ({
+vi.mock("@/sse/services/keyAccess.js", async original => ({
+  ...await original(),
   getKeyAccessContext: async () => null,
   enforceKeyAccess: async () => null,
   filterAdapterModels: async (_access, models) => models,
 }));
 
 describe("session pin tenant scope", () => {
+  it('keeps native Gemini conversation identity across conversion and isolates Google API keys',async()=>{
+    const {POST}=await import('@/app/api/v1beta/models/[...path]/route.js');
+    const ids=[];
+    for(const key of ['a','b','c']) {
+      getProviderCredentials.mockResolvedValueOnce({connectionId:'a'});
+      handleChatCore.mockResolvedValueOnce({success:true,response:Response.json({choices:[{message:{content:'ok'}}]})});
+      await POST(new Request(`http://localhost/v1beta/models/test:generateContent${key==='c'?'?key=c':''}`,{
+        method:'POST',headers:key==='c'?{}:{'x-goog-api-key':key},body:JSON.stringify({conversation_id:'demo',contents:[{role:'user',parts:[{text:'test'}]}]})
+      }),{params:{path:['test:generateContent']}});
+      const options=getProviderCredentials.mock.calls.at(-1)[3];
+      expect(options.stableSession).toBe(true);
+      expect(options.sessionId).toMatch(/^api:/);
+      ids.push(options.sessionId);
+    }
+    expect(new Set(ids).size).toBe(3);
+  });
   it('isolates client namespaces and never pins a request ID, shared cache key or inferred history',async()=>{
     const route=async(headers,body={})=>{
       getProviderCredentials.mockResolvedValueOnce({connectionId:'a'});
