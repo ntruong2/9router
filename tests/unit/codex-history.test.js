@@ -1,9 +1,24 @@
-import {it,expect} from 'vitest';
+import {it,expect,vi} from 'vitest';
+import {getCodexUsage} from '../../open-sse/services/usage/codex.js';
+vi.mock('../../open-sse/utils/proxyFetch.js',()=>({proxyAwareFetch:async()=>Response.json({rate_limit:{primary_window:{},secondary_window:{used_percent:0}},review_rate_limit:{primary_window:{used_percent:'invalid'}}})}));
 import {createNodeSqliteAdapter} from '@/lib/db/adapters/nodeSqliteAdapter.js';
 import {TABLES,buildCreateTableSql} from '@/lib/db/schema.js';
 import {recordQuota,pruneHistory,readHistory} from '@/lib/db/repos/codexHistory.js';
 
 const now=Date.now(), day=86400000;
+it('keeps explicit zero usage but never invents a full bucket for missing or invalid percentages',async()=>{
+  const {quotas}=await getCodexUsage('fake');
+  expect(Object.keys(quotas)).toEqual(['weekly']);
+  expect(quotas.weekly.remaining).toBe(100);
+});
+it('requires a new observation after remaining quota increases',async()=>{
+  const db=await database();
+  try {
+    const samples=[sample(-30,80),sample(-10,30),sample(0,60)];
+    const acc={provider:'codex',id:'a',smartQuotaHistory:samples,smartQuotaSnapshot:samples.at(-1)};
+    expect(readHistory(db,'24h',[acc],now).forecast.session.covered).toBe(0);
+  } finally {db.close();}
+});
 it('shows coverage separately from risk and excludes expired or stale windows',async()=>{
   const db=await database();
   const accounts=['private','idle','stale'].map((id,i)=>{

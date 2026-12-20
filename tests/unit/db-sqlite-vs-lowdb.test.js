@@ -25,6 +25,34 @@ afterAll(async () => {
 });
 
 describe("DB SQLite layer — public API parity", () => {
+  it('adds history tables to a version 2 database without changing existing settings',async()=>{
+    const db=(await import('@/lib/db/driver.js')).getAdapterSync();
+    const before=await sqliteDb.getSettings();
+    db.exec(`DROP TABLE codexSamples; DROP TABLE codexHours; DROP TABLE codexEvents;
+      UPDATE _meta SET value='2' WHERE key='backupSchemaVersion'`);
+    const {runMigrationOnce}=await import('@/lib/db/migrate.js');
+    await runMigrationOnce({...db});
+    expect(db.all("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'codex%'")).toHaveLength(3);
+    expect(await sqliteDb.getSettings()).toEqual(before);
+  });
+  it('serves persisted Codex snapshots through the admin history route without raw IDs',async()=>{
+    const c=await sqliteDb.createProviderConnection({provider:'codex',authType:'apikey',name:'History test',apiKey:'fixture-only'});
+    const {GET}=await import('@/app/api/usage/codex-history/route.js');
+    const now=Date.now();
+    try {
+      for(const [offset,value] of [[-600000,80],[0,30]]) {
+        await sqliteDb.updateProviderConnection(c.id,{smartQuotaSnapshot:{fetchedAt:new Date(now+offset).toISOString(),
+          quotas:[{key:'session',remainingPercentage:value,resetAt:new Date(now+3600000).toISOString()}]}});
+      }
+      const res=await GET(new Request('http://localhost/api/usage/codex-history?view=samples'));
+      expect(res.status).toBe(200);
+      const body=await res.json();
+      expect(body.rows).toHaveLength(2);
+      expect(body.forecast.session.atRisk).toBe(1);
+      expect(JSON.stringify(body)).not.toContain(c.id);
+      expect(JSON.stringify(body)).not.toContain('fixture-only');
+    } finally { await sqliteDb.deleteProviderConnection(c.id); }
+  });
   it('keeps provider flags and saves the cache read discount at request time',async()=>{
     await sqliteDb.updateSettings({groupSessions:{codex:true},adaptiveConcurrency:{codex:false}});
     await sqliteDb.updateSettings({groupSessions:{claude:false}});
@@ -86,8 +114,12 @@ describe("DB SQLite layer — public API parity", () => {
     expect(list[1].priority).toBe(2);
     expect(list[2].priority).toBe(3);
 
-    // Update priority and reorder
-    await sqliteDb.updateProviderConnection(c3.id, { priority: 1 });
+    // Equal priorities use updatedAt; the update must be later than creation.
+    vi.useFakeTimers({toFake:['Date']});
+    try {
+      vi.setSystemTime(Date.now()+1000);
+      await sqliteDb.updateProviderConnection(c3.id, { priority: 1 });
+    } finally { vi.useRealTimers(); }
     const reordered = await sqliteDb.getProviderConnections({ provider: "test" });
     expect(reordered[0].name).toBe("c");
 

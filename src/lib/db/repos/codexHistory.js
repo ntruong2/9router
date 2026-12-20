@@ -59,12 +59,16 @@ function forecast(accounts,bucket,now) {
     if (!(end>now && at<=now && now-at<=SMART_QUOTA_STALE_MS) || remaining==null) continue;
     if (remaining===0) { result.empty++; continue; }
     const series=[];
-    for (const s of c.smartQuotaHistory || []) {
+    let nextRemaining=remaining;
+    for (const s of [...(c.smartQuotaHistory || [])].reverse()) {
       const time=Date.parse(s.fetchedAt);
       if (!(time<at && time>=now-DAY)) continue;
       const q=s.quotas?.find(row=>row.key===bucket);
-      if (getQuotaRemainingPercentage(q)==null || Math.abs(Date.parse(q.resetAt)-end)>=60000 || !Date.parse(q.resetAt)) continue;
-      series.push({fetchedAt:s.fetchedAt,quotas:[{key:bucket,resetAt:current.resetAt,remainingPercentage:getQuotaRemainingPercentage(q)}]});
+      const value=getQuotaRemainingPercentage(q);
+      if (value==null) continue;
+      if (value<nextRemaining || !(Math.abs(Date.parse(q.resetAt)-end)<60000)) break;
+      nextRemaining=value;
+      series.unshift({fetchedAt:s.fetchedAt,quotas:[{key:bucket,resetAt:current.resetAt,remainingPercentage:value}]});
     }
     if (!series.some(s=>Date.parse(s.fetchedAt)<=at-60000)) continue;
     result.covered++;
