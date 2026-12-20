@@ -34,7 +34,7 @@ export function snapshotSessionLoad(state, connections, limits, now = Date.now()
   });
 }
 
-export function reserveConnectionLoad(state, connectionId, { maxConcurrent = DEFAULT_SESSION_CONCURRENCY, now = Date.now() } = {}) {
+export function reserveConnectionLoad(state, connectionId, { maxConcurrent = DEFAULT_SESSION_CONCURRENCY, now = Date.now(), provider } = {}) {
   const current = state.accounts.get(connectionId) || { activeRequests: 0, maxConcurrent, ewmaLatencyMs: 0, recentErrors: [] };
   current.maxConcurrent = maxConcurrent;
   if (current.activeRequests >= maxConcurrent) return null;
@@ -55,7 +55,9 @@ export function reserveConnectionLoad(state, connectionId, { maxConcurrent = DEF
     recordConnectionOutcome(state, connectionId, { latencyMs: Math.max(0, releasedAt - now), error, now: releasedAt });
     state.reservations.delete(id);
     state.version++;
-    for (const notify of state.waiters) notify();
+    for (const notify of state.waiters) {
+      if (!provider || !notify.provider || notify.provider === provider) notify();
+    }
   };
   release.id = id;
   release.connectionId = connectionId;
@@ -87,12 +89,13 @@ export function selectLeastLoadedConnections(state, connections) {
   return returnIds ? selected.map(({ id }) => id) : selected;
 }
 
-export function waitForConnectionLoad(state, version, timeoutMs, signal) {
+export function waitForConnectionLoad(state, version, timeoutMs, signal, provider) {
   if (signal?.aborted || timeoutMs <= 0) return Promise.resolve(false);
   if (version !== state.version) return Promise.resolve(true);
   if (state.waiters.size >= MAX_WAITERS) return Promise.resolve(false);
   return new Promise((resolve) => {
     const notify = () => finish(true);
+    notify.provider = provider;
     const abort = () => finish(false);
     const timer = setTimeout(abort, timeoutMs);
     function finish(available) {

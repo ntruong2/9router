@@ -126,12 +126,14 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, headersAt, onSample, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, headersAt, timing, onSample, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-  const onStreamComplete = (contentObj, usage, firstByteAt, { firstTextAt, completed } = {}) => {
+  const onStreamComplete = (contentObj, usage, firstByteAt, { firstTextAt, completed, failed = false } = {}) => {
+    if (timing) timing.streamFailed = failed;
     const elapsed = at => at == null ? null : Math.max(0, at - requestStartTime);
     const latency = {
+      prepare: timing?.prepare, upstream: timing?.upstream, route: timing?.route,
       headers: elapsed(headersAt), firstByte: elapsed(firstByteAt), firstText: elapsed(firstTextAt),
       ttft: elapsed(firstTextAt ?? firstByteAt ?? Date.now()),
       total: Date.now() - requestStartTime

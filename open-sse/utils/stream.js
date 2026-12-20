@@ -157,7 +157,8 @@ export function createSSEStream(options = {}) {
       onStreamComplete({
         content: accumulatedContent,
         thinking: accumulatedThinking
-      }, finalUsage, ttftAt, { firstTextAt, completed: completed && !failed });
+      }, finalUsage, ttftAt, { firstTextAt, completed: completed && !failed,
+        failed: failed || (targetFormat === FORMATS.OPENAI_RESPONSES && !completed) });
     }
   };
 

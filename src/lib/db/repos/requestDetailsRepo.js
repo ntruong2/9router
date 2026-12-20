@@ -68,7 +68,7 @@ function sanitizeHeaders(headers) {
   return sanitized;
 }
 
-export const __test__ = { sanitizeHeaders };
+export const __test__ = { sanitizeHeaders, prepareDetail };
 
 function generateDetailId(model) {
   const timestamp = new Date().toISOString();
@@ -80,9 +80,16 @@ function generateDetailId(model) {
 function truncateField(obj, maxSize) {
   const str = JSON.stringify(obj || {});
   if (str.length > maxSize) {
-    return { _truncated: true, _originalSize: str.length, _preview: str.substring(0, 200) };
+    return { _truncated: true, _originalSize: str.length, _preview: (' ' + str.slice(0, 200)).slice(1) };
   }
   return obj || {};
+}
+
+function prepareDetail(detail, maxSize) {
+  const request = detail.request?.headers ? { ...detail.request, headers: sanitizeHeaders(detail.request.headers) } : detail.request;
+  return { ...detail, request: truncateField(request, maxSize),
+    providerRequest: truncateField(detail.providerRequest === detail.request ? request : detail.providerRequest, maxSize),
+    response: truncateField(detail.response, maxSize), providerResponse: truncateField(detail.providerResponse, maxSize) };
 }
 
 async function flushToDatabase() {
@@ -100,7 +107,6 @@ async function flushToDatabase() {
         for (const item of items) {
           if (!item.id) item.id = generateDetailId(item.model);
           if (!item.timestamp) item.timestamp = new Date().toISOString();
-          if (item.request?.headers) item.request.headers = sanitizeHeaders(item.request.headers);
 
           const record = {
             id: item.id,
@@ -111,10 +117,10 @@ async function flushToDatabase() {
             status: item.status || null,
             latency: item.latency || {},
             tokens: item.tokens || {},
-            request: truncateField(item.request, config.maxJsonSize),
-            providerRequest: truncateField(item.providerRequest, config.maxJsonSize),
-            providerResponse: truncateField(item.providerResponse, config.maxJsonSize),
-            response: truncateField(item.response, config.maxJsonSize),
+            request: item.request,
+            providerRequest: item.providerRequest,
+            providerResponse: item.providerResponse,
+            response: item.response,
             pxpipe: item.pxpipe || undefined,
           };
 
@@ -144,7 +150,7 @@ export async function saveRequestDetail(detail) {
   const config = await getObservabilityConfig();
   if (!config.enabled) {return;}
 
-  writeBuffer.push(detail);
+  writeBuffer.push(prepareDetail(detail, config.maxJsonSize));
 
   // Trigger immediate flush if batch threshold reached.
   // flushToDatabase() drains entire buffer in a loop, so all pushes during await are persisted.

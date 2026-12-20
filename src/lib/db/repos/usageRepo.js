@@ -272,6 +272,10 @@ function buildUsageMeta(entry) {
   const ttft = Number(entry.latency?.ttft);
   if (Number.isFinite(total) && total >= 0) meta.totalMs = Math.round(total);
   if (meta.totalMs !== undefined && Number.isFinite(ttft) && ttft >= 0 && ttft <= total) meta.ttftMs = Math.round(ttft);
+  for (const key of ['route','prepare','upstream','headers','firstByte','firstText']) {
+    const ms = entry.latency?.[key];
+    if (Number.isFinite(ms) && ms >= 0) meta[`${key}Ms`] = Math.round(ms);
+  }
   return meta;
 }
 

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSpeedRows, SPEED_PERIODS } from "@/lib/db/index.js";
 import { buildSpeedStats } from "@/shared/services/speedStats.js";
+import { readLiveSpeed } from "@/shared/services/liveSpeed.js";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export async function GET(request) {
   try {
     const period = new URL(request.url).searchParams.get("period") || "24h";
     if (!SPEED_PERIODS.includes(period)) return NextResponse.json({ error: "Invalid period" }, { status: 400 });
-    return NextResponse.json({ period, ...await speedStats(period) }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ period, ...await speedStats(period), live: readLiveSpeed() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("[API] Failed to get speed stats:", error);
     return NextResponse.json({ error: "Failed to fetch speed stats" }, { status: 500 });

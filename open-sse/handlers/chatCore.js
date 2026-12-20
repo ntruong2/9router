@@ -571,7 +571,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Streaming response
-  const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx, headersAt, onSample: timing?.onSample });
+  const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx, headersAt, timing, onSample: timing?.onSample });
   try {
     return await handleStreamingResponse({
       ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent,

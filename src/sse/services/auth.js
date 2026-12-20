@@ -160,7 +160,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       };
     }
 
-    const activeConnections = await getProviderConnections({ provider: providerId, isActive: true });
+    const activeConnections = await getProviderConnections({ provider: providerId, isActive: true, routingOnly: true });
     if (snapshot) snapshot.connections = activeConnections;
     const connections = requiredAuthType
       ? activeConnections.filter((connection) => connection.authType === requiredAuthType)
@@ -292,7 +292,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         : availableConnections.filter(hasCapacity);
       if (!availableConnections.length) {
         const { version } = sessionLoad;
-        return { waitForChatSlot: (timeoutMs, signal) => waitForConnectionLoad(sessionLoad, version, timeoutMs, signal) };
+        return { waitForChatSlot: (timeoutMs, signal) => waitForConnectionLoad(sessionLoad, version, timeoutMs, signal, providerId) };
       }
     }
     let decision;
@@ -325,7 +325,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
     if (sessionPinEnabled) pinConnection(sessionPins, providerId, options.sessionId, connection.id);
     const releaseChatSlot = balanceLoad
-      ? reserveConnectionLoad(sessionLoad, connection.id, { maxConcurrent: chatLimit })
+      ? reserveConnectionLoad(sessionLoad, connection.id, { maxConcurrent: chatLimit, provider: providerId })
       : undefined;
     const releaseImageSlot = balanceImageLoad
       ? reserveImageSlot(imageLoad, connection.id, { maxConcurrent: imageLimit })
@@ -385,8 +385,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
  */
 export async function markAccountUnavailable(connectionId, status, errorText, provider = null, model = null, resetsAtMs = null, retryAfter = null) {
   if (!connectionId || connectionId === "noauth") return { shouldFallback: false, cooldownMs: 0 };
-  const conn = await getProviderConnectionById(connectionId);
-  const backoffLevel = conn?.backoffLevel || 0;
+  let conn, backoffLevel;
 
   // Callers that don't pass resetsAtMs (e.g. image generation) still get the exact reset when the
   // provider states it, e.g. Google "Your quota will reset after 3h32m37s." — otherwise the account
@@ -416,6 +415,8 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
     newBackoffLevel = 0;
   } else {
+    conn = await getProviderConnectionById(connectionId);
+    backoffLevel = conn?.backoffLevel || 0;
     ({ shouldFallback, cooldownMs, newBackoffLevel } = checkFallbackError(status, errorText, backoffLevel, resolveProviderId(provider)));
   }
   if (!shouldFallback) return { shouldFallback: false, cooldownMs: 0 };

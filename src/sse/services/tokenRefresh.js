@@ -164,7 +164,7 @@ function _refreshProjectId(provider, connectionId, accessToken) {
  * @param {object} newCredentials
  * @returns {Promise<boolean>}
  */
-export async function updateProviderCredentials(connectionId, newCredentials) {
+export async function updateProviderCredentials(connectionId, newCredentials, expectedRefreshToken) {
   try {
     const updates = {};
 
@@ -199,7 +199,7 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
     }
     if (newCredentials.projectId)            updates.projectId = newCredentials.projectId;
 
-    const result = await updateProviderConnection(connectionId, updates);
+    const result = await updateProviderConnection(connectionId, updates, { expectedRefreshToken });
     log.info("TOKEN_REFRESH", "Credentials updated in localDb", {
       connectionId,
       success: !!result
@@ -226,6 +226,32 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
  *   (used by background scheduler which applies a larger lead). Request path omits this.
  * @returns {Promise<object>} updated credentials object
  */
+const refreshWrites = new Map();
+async function refreshAndSave(provider, creds) {
+  const id = creds.connectionId;
+  const key = id && JSON.stringify([provider, id]);
+  const active = key && refreshWrites.get(key);
+  if (active && active.token === creds.refreshToken && active.access === creds.accessToken) return active.promise;
+  const promise = (async () => {
+    const next = await _refreshProviderCredentials(provider, creds, log);
+    if (next?.accessToken || next?.apiKey || next?.copilotToken) {
+      const saved = await updateProviderCredentials(id, { ...next, existingProviderSpecificData: creds.providerSpecificData }, creds.refreshToken);
+      if (!saved && id && creds.refreshToken) {
+        const latest = await getProviderConnectionById(id).catch(() => null);
+        if (latest && latest.refreshToken !== creds.refreshToken) {
+          const { accessToken, refreshToken, expiresAt, lastRefreshAt, idToken } = latest;
+          return { accessToken, refreshToken, expiresAt, lastRefreshAt, idToken };
+        }
+      }
+      _refreshProjectId(provider, id, next.accessToken || creds.accessToken);
+    }
+    return next;
+  })();
+  if (key) refreshWrites.set(key, { token: creds.refreshToken, access: creds.accessToken, promise });
+  try { return await promise; }
+  finally { if (key && refreshWrites.get(key)?.promise === promise) refreshWrites.delete(key); }
+}
+
 export async function checkAndRefreshToken(provider, credentials, options = {}) {
   let creds = { ...credentials };
   if (!creds.connectionId && creds.id) {
@@ -266,16 +292,8 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
       lastRefreshAt: creds.lastRefreshAt || null,
     });
 
-    const newCreds = await _refreshProviderCredentials(provider, creds, log);
+    const newCreds = await refreshAndSave(provider, creds);
     if (newCreds?.accessToken || newCreds?.apiKey || newCreds?.copilotToken) {
-      const mergedCreds = {
-        ...newCreds,
-        existingProviderSpecificData: creds.providerSpecificData,
-      };
-
-      // Persist to DB (non-blocking path continues below)
-      await updateProviderCredentials(creds.connectionId, mergedCreds);
-
       creds = {
         ...creds,
         ...newCreds,
@@ -287,8 +305,6 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
           : creds.providerSpecificData,
       };
 
-      // Non-blocking: refresh projectId with the new access token
-      _refreshProjectId(provider, creds.connectionId, creds.accessToken);
     }
   }
 

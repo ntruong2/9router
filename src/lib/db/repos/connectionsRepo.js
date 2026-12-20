@@ -90,6 +90,7 @@ function deriveConnectionName(data, fallbackName) {
   return fallbackName;
 }
 
+let routingProjection = true;
 export async function getProviderConnections(filter = {}) {
   const db = await getAdapter();
   const where = [];
@@ -97,7 +98,19 @@ export async function getProviderConnections(filter = {}) {
   if (filter.provider) { where.push("provider = ?"); params.push(filter.provider); }
   if (filter.isActive !== undefined) { where.push("isActive = ?"); params.push(filter.isActive ? 1 : 0); }
   const sql = `SELECT * FROM providerConnections${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
-  const rows = db.all(sql, params);
+  let rows;
+  if (filter.routingOnly && routingProjection) {
+    // Preserve current quota, tokens and dynamic model locks; only charts need the history.
+    const columns = `id, provider, authType, name, email, priority, isActive, createdAt, updatedAt,
+      CASE WHEN instr(data, '"smartQuotaHistory"') AND json_valid(data)
+      THEN json_remove(data, '$.smartQuotaHistory') ELSE data END AS data`;
+    try { rows = db.all(sql.replace('*', columns), params); }
+    catch (error) {
+      if (!/no such function: json_/i.test(error.message)) throw error;
+      routingProjection = false;
+    }
+  }
+  rows ??= db.all(sql, params);
   const list = rows.map(rowToConn);
   list.sort((a, b) => (a.priority || 999) - (b.priority || 999));
   return list;
@@ -268,13 +281,17 @@ export async function createProviderConnection(data) {
 }
 
 // Critical: OAuth refresh token race — atomic merge inside transaction
-export async function updateProviderConnection(id, data) {
+export async function updateProviderConnection(id, data, { expectedRefreshToken } = {}) {
   const db = await getAdapter();
   let result;
   db.transaction(() => {
     const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
     if (!row) { result = null; return; }
     const existing = rowToConn(row);
+    if (expectedRefreshToken && existing.refreshToken !== expectedRefreshToken) {
+      result = null;
+      return;
+    }
     const normalized = resetHealthStateOnActivation(existing, data);
     const merged = { ...existing, ...normalized, updatedAt: new Date().toISOString() };
     if (normalized.smartQuotaSnapshot && existing.smartQuotaSnapshot?.fetchedAt > normalized.smartQuotaSnapshot.fetchedAt) {

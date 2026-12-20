@@ -33,6 +33,7 @@ import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, enforceKeyAccess, filterAdapterModels } from "../services/keyAccess.js";
 import { resolveSmartChoice } from "../services/systemoneRouter.js";
 import { releaseAfterEventStream, SESSION_QUEUE_TIMEOUT_MS } from "@/shared/services/sessionLoad.js";
+import { recordAttempt } from "@/shared/services/liveSpeed.js";
 import { detectClientTool } from "open-sse/utils/clientDetector.js";
 import { CLAUDE_COMPACT_HEADER, CLAUDE_COMPACT_TRIGGERS, isValidClaudeCompactModel } from "@/shared/constants/cliTools.js";
 
@@ -480,10 +481,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         clearAntigravityStrikes(credentials.connectionId, model);
       }
     }).catch((error) => {
-        credentials.releaseChatSlot?.({ error: true });
+      credentials.releaseChatSlot?.({ error: true });
+      if (!request?.signal?.aborted) recordAttempt(false, excludeConnectionIds.size > 0);
       throw error;
     });
 
+    const retry = excludeConnectionIds.size > 0;
     if (result.success) {
       if (Number.isFinite(timing.upstream)) {
         const metrics = ["route", "prepare", "upstream"].map(name => `${name};dur=${Math.round(timing[name])}`);
@@ -491,14 +494,20 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       }
       const contentType = result.response?.headers?.get("content-type") || "";
       if (contentType.includes("text/event-stream")) {
-        return releaseAfterEventStream(result.response, credentials.releaseChatSlot, request?.signal);
+        return releaseAfterEventStream(result.response, ({ error = false } = {}) => {
+          const failed = error || !!timing.streamFailed;
+          credentials.releaseChatSlot?.({ error: failed });
+          if (!request?.signal?.aborted) recordAttempt(!failed, retry);
+        }, request?.signal);
       }
       credentials.releaseChatSlot?.();
+      if (!request?.signal?.aborted) recordAttempt(true, retry);
       return result.response;
     }
     credentials.releaseChatSlot?.({ error: true });
 
     if (request?.signal?.aborted) return errorResponse(499, "Request aborted");
+    recordAttempt(false, retry);
 
     // A request-scoped Claude failure (model-level 429, entitlement refusal,
     // transport error) belongs to this request. Rotating accounts or cooling

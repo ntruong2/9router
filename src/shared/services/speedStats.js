@@ -19,6 +19,7 @@ const MIN_OUTPUT_TOKENS = 20;
 const RECENT_LIMIT = 60;
 
 function finite(value) {
+  if (value == null) return null;
   const n = Number(value);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
@@ -62,6 +63,11 @@ export function toSpeedSample(row) {
     model: row.model || "unknown",
     connectionId: row.connectionId || null,
     ttftMs,
+    routeMs: finite(meta.routeMs),
+    prepareMs: finite(meta.prepareMs),
+    upstreamMs: finite(meta.upstreamMs),
+    afterHeadersMs: finite(meta.headersMs) !== null && finite(meta.firstTextMs) !== null && meta.firstTextMs >= meta.headersMs
+      ? meta.firstTextMs - meta.headersMs : null,
     totalMs,
     inputTokens,
     outputTokens,
@@ -82,6 +88,8 @@ function summarize(samples) {
     requests: samples.length,
     streamed: ttfts.length,
     p50TtftMs: p50Ttft,
+    avgTtftMs: ttfts.length ? ttfts.reduce((sum, ms) => sum + ms, 0) / ttfts.length : null,
+    p95TtftMs: percentile(ttfts, 95),
     p90TtftMs: p90Ttft,
     p50TotalMs: percentile(totals, 50),
     p90TotalMs: percentile(totals, 90),
@@ -110,7 +118,19 @@ export function buildSpeedStats(rows, { accountNames = {} } = {}) {
   const samples = (Array.isArray(rows) ? rows : []).map(toSpeedSample).filter(Boolean)
     .sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
 
+  const slowModels = new Map();
   const byModel = [...groupBy(samples, (s) => `${s.provider}/${s.model}`)].map(([key, list]) => {
+    const summary = summarize(list);
+    if (summary.streamed >= 10) {
+      const groups = groupBy(list.filter(s => s.connectionId && s.ttftMs !== null), s => s.connectionId);
+      for (const [id, group] of groups) {
+        if (group.length < 5 || summary.streamed - group.length < 5) continue;
+        const median = percentile(group.map(s => s.ttftMs).sort((a,b) => a-b), 50);
+        if (median < Math.max(3000, 2 * summary.p50TtftMs)) continue;
+        if (!slowModels.has(id)) slowModels.set(id, []);
+        slowModels.get(id).push(key);
+      }
+    }
     const [provider] = key.split("/");
     const byContext = SPEED_CONTEXT_BUCKETS
       .map(({ key: bucket }) => {
@@ -122,7 +142,7 @@ export function buildSpeedStats(rows, { accountNames = {} } = {}) {
       key,
       provider,
       model: key.slice(provider.length + 1),
-      ...summarize(list),
+      ...summary,
       byContext,
       recent: list.slice(-RECENT_LIMIT).map(({ timestamp, ttftMs, totalMs, inputTokens }) => ({ timestamp, ttftMs, totalMs, inputTokens })),
     };
@@ -131,9 +151,16 @@ export function buildSpeedStats(rows, { accountNames = {} } = {}) {
   const byAccount = [...groupBy(samples.filter((s) => s.connectionId), (s) => s.connectionId)].map(([connectionId, list]) => ({
     connectionId,
     name: accountNames[connectionId] || connectionId.slice(0, 8),
+    slowModels: slowModels.get(connectionId) || [],
     provider: list[0].provider,
     ...summarize(list),
   })).sort((a, b) => b.requests - a.requests);
 
-  return { overall: summarize(samples), byModel, byAccount };
+  const overall = summarize(samples);
+  for (const name of ['Route','Prepare','Upstream','AfterHeaders']) {
+    const field = name[0].toLowerCase() + name.slice(1) + 'Ms';
+    const times = samples.map(s => s[field]).filter(Number.isFinite).sort((a,b) => a-b);
+    overall[`p50${name}Ms`] = percentile(times, 50);
+  }
+  return { overall, byModel, byAccount };
 }

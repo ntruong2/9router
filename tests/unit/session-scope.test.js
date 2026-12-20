@@ -17,6 +17,7 @@ import { POST as compact } from "@/app/api/v1/responses/compact/route.js";
 vi.mock("@/lib/localDb", () => ({ getSettings: vi.fn(async () => ({})) }));
 
 it("reuses chat settings across retries but reloads them on the next request", async () => {
+  const { readLiveSpeed } = await import('@/shared/services/liveSpeed.js');
   getSettings.mockClear();
   for (const customPrompt of ['first', 'second']) {
     getSettings.mockResolvedValue({ customPromptEnabled: true, customPrompt });
@@ -28,6 +29,7 @@ it("reuses chat settings across retries but reloads them on the next request", a
     expect(handleChatCore).toHaveBeenLastCalledWith(expect.objectContaining({ customPrompt }));
   }
   expect(getSettings).toHaveBeenCalledTimes(2);
+  expect(readLiveSpeed()).toMatchObject({attempts:4,errorRate:0.5,fallbackRate:0.5});
 });
 
 it('releases capacity immediately on abort even if upstream cancel is pending', async () => {

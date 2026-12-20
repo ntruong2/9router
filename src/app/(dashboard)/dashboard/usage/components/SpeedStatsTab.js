@@ -103,6 +103,7 @@ export default function SpeedStatsTab() {
   }, [period]);
 
   const overall = data?.overall;
+  const live = data?.live;
   const { smooth, normal } = SPEED_RATING_THRESHOLDS;
 
   return (
@@ -115,20 +116,27 @@ export default function SpeedStatsTab() {
             </span>
             <div>
               <h2 className="text-sm font-bold tracking-tight text-text-primary">Response speed</h2>
-              <p className="text-[11px] text-text-muted">Time to first token (TTFT) is what you wait for. Refreshes every 30s.</p>
+              <p className="text-xs text-text-secondary">TTFT measures the wait for first text, or the first chunk when text is unavailable. Refreshes every 30s.</p>
             </div>
           </div>
           <SegmentedControl options={PERIODS} value={period} onChange={setPeriod} size="sm" />
         </div>
         {error && <p className="text-xs text-red-500">Failed to load speed stats: {error}</p>}
+        {live && <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-border py-3 text-xs tabular-nums text-text-secondary">
+          <strong className="text-text-primary">{live.running} running · {live.waiting} queued</strong>
+          <span>Attempt errors {fmtPct(live.errorRate)}</span>
+          <span>Account retries {fmtPct(live.fallbackRate)}</span>
+          <span className="sm:ml-auto">{live.attempts} chat attempts on this worker since {new Date(live.since).toLocaleString()}</span>
+        </div>}
         {overall && overall.requests === 0 && (
           <p className="text-xs text-text-muted">No timed requests in this window yet. Latency is recorded for requests made after this feature was deployed.</p>
         )}
         {overall && overall.requests > 0 && (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
             <Stat label="Requests" value={overall.requests} hint={`${overall.streamed} streamed`} />
+            <Stat label="TTFT mean" value={fmtMs(overall.avgTtftMs)} hint="average wait" />
             <Stat label="TTFT p50" value={fmtMs(overall.p50TtftMs)} hint="typical wait" />
-            <Stat label="TTFT p90" value={fmtMs(overall.p90TtftMs)} hint="slow 10%" />
+            <Stat label="TTFT p95" value={fmtMs(overall.p95TtftMs)} hint={`p90 ${fmtMs(overall.p90TtftMs)}`} />
             <Stat label="Output speed" value={fmtTps(overall.p50OutputTps)} hint="p50 after first token" />
             <div className="flex min-w-0 flex-col justify-between rounded-xl border border-border/70 bg-surface/80 p-3">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-text-muted">Overall</p>
@@ -137,6 +145,14 @@ export default function SpeedStatsTab() {
             </div>
           </div>
         )}
+        {overall?.p50UpstreamMs != null && <div className="text-xs text-text-secondary">
+          <h3 className="mb-2 font-semibold text-text-primary">Stream timing · median per stage</h3>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[["Routing incl. retries",overall.p50RouteMs],["Preparation",overall.p50PrepareMs],["Upstream executor",overall.p50UpstreamMs],["Headers to text",overall.p50AfterHeadersMs]].map(([label,ms]) => (
+              <div key={label}><dt>{label}</dt><dd className="mt-1 text-sm font-semibold tabular-nums text-text-primary">{fmtMs(ms)}</dd></div>
+            ))}
+          </dl>
+        </div>}
         <p className="text-[11px] text-text-muted">
           Smooth: TTFT p50 ≤ {smooth.p50 / 1000}s and p90 ≤ {smooth.p90 / 1000}s · Normal: p50 ≤ {normal.p50 / 1000}s · Slow: above that.
           Large contexts raise TTFT even with a high cache rate — compare the context columns before blaming the account.
@@ -219,7 +235,9 @@ export default function SpeedStatsTab() {
 
       {data?.byAccount?.length > 0 && (
         <Card className="min-w-0 overflow-hidden p-0">
-          <div className="border-b border-border px-4 py-3 text-sm font-semibold text-text-primary">By account</div>
+          <div className="border-b border-border px-4 py-3 text-sm font-semibold text-text-primary">By account
+            <p className="mt-1 text-xs font-normal text-text-secondary">Flagged when median TTFT reaches 3s and twice the model median, with at least 5 samples each for the account and other accounts combined.</p>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[640px] text-left text-xs">
               <thead className="bg-bg-subtle text-[10px] uppercase tracking-wider text-text-muted">
@@ -237,7 +255,9 @@ export default function SpeedStatsTab() {
               <tbody>
                 {data.byAccount.map((row) => (
                   <tr key={row.connectionId} className="border-t border-border/60">
-                    <td className="max-w-[240px] truncate px-4 py-2 font-medium text-text-primary" title={row.name}>{row.name}</td>
+                    <td className="max-w-[240px] truncate px-4 py-2 font-medium text-text-primary" title={row.name}>{row.name}
+                      {row.slowModels?.length > 0 && <span className="block whitespace-normal break-words text-amber-800 dark:text-amber-300">Slower on {row.slowModels.join(', ')}</span>}
+                    </td>
                     <td className="px-3 py-2 text-text-muted">{row.provider}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{row.requests}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{fmtMs(row.p50TtftMs)}</td>

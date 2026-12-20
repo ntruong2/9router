@@ -128,7 +128,8 @@ function getRefreshLockKey(provider, credentials) {
     credentials?.name ||
     credentials?.refreshToken?.slice?.(-16) ||
     "default";
-  return `${provider}:${stableId}`;
+  // In-memory only, deleted on settlement. A new grant must not inherit an old refresh.
+  return JSON.stringify([provider, stableId, credentials?.refreshToken || credentials?.accessToken]);
 }
 
 export async function withCredentialRefreshLock(provider, credentials, refreshFn) {

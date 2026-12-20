@@ -32,7 +32,8 @@ it.each(['text','tool','truncated','failed'])('separates stream timings for %s',
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
   try {
     const onSample = vi.fn();
-    const {onStreamComplete} = buildOnStreamComplete({provider:'codex', model:'test', body:{}, requestStartTime:1000, headersAt:1100, onSample});
+    const timing = {prepare:10,upstream:90};
+    const {onStreamComplete} = buildOnStreamComplete({provider:'codex', model:'test', body:{}, requestStartTime:1000, headersAt:1100, timing, onSample});
     const t = createSSETransformStreamWithLogger(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, 'codex', null,null,'test',null,{},onStreamComplete);
     const result = new Response(t.readable).text();
     const writer = t.writable.getWriter();
@@ -45,7 +46,9 @@ it.each(['text','tool','truncated','failed'])('separates stream timings for %s',
     else if (kind !== 'truncated') await send(1600,{type:'response.completed',response:{}});
     await writer.close();
     await result;
+    expect(timing.streamFailed).toBe(['failed','truncated'].includes(kind));
     const {latency} = saveRequestDetail.mock.calls.at(-1)[0];
+    expect(latency).toMatchObject({prepare:10, upstream:90});
     expect(latency).toMatchObject({headers:100,firstByte:200,firstText:kind==='tool'?null:500,ttft:kind==='tool'?200:500});
     if (kind==='text') expect(onSample).toHaveBeenCalledWith(500);
     else expect(onSample).not.toHaveBeenCalled();
