@@ -1,12 +1,22 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { makeKv } from "../helpers/kvStore.js";
+import {buildProviderAliases,resolveUsagePrice} from 'open-sse/providers/usagePricing.js';
 
 const pricingKv = makeKv("pricing");
 const pricingAutoKv = makeKv("pricingAuto");
 const CACHE_TTL_MS = 5000;
 
 let cache = { value: null, expiresAt: 0 };
+let autoCache;
+
+// Parse the full catalog once per refresh window, not for each finished request.
+async function automaticRates() {
+  if (autoCache?.expiresAt>Date.now()) return autoCache.value;
+  const value=withOpenRouterAliases(dropNegativeRates(await pricingAutoKv.getAll()));
+  autoCache={value,expiresAt:Date.now()+CACHE_TTL_MS};
+  return value;
+}
 
 // Synced rows are external data: drop negative rates (OpenRouter's -1 dynamic-price sentinel,
 // including rows stored before the sync filtered them) so costs can never go negative.
@@ -27,25 +37,15 @@ function withOpenRouterAliases(automaticPricing) {
   const openRouter = automaticPricing.openrouter || {};
   if (!Object.keys(openRouter).length) return automaticPricing;
 
-  const namespaceMap = { openai: ["openai", "codex"], anthropic: ["anthropic", "claude"], google: ["google", "gemini"] };
-  const aliases = {};
-  for (const [modelId, pricing] of Object.entries(openRouter)) {
-    const separator = modelId.indexOf("/");
-    if (separator <= 0 || modelId.includes(":")) continue;
-    const namespace = modelId.slice(0, separator);
-    if (namespace === "openrouter" || namespace === "_meta") continue;
-    const model = modelId.slice(separator + 1);
-    for (const provider of namespaceMap[namespace] || [namespace]) {
-      (aliases[provider] ||= {})[model] = { ...pricing, source: "openrouter-alias" };
-    }
-  }
+  const aliases = buildProviderAliases(openRouter);
   return Object.fromEntries(Object.entries(aliases).map(([provider, models]) => [
     provider,
-    { ...models, ...(automaticPricing[provider] || {}) },
+    { ...(automaticPricing[provider] || {}), ...models },
   ]).concat(Object.entries(automaticPricing).filter(([provider]) => !aliases[provider])));
 }
 
-function invalidate() {
+export function invalidate() {
+  autoCache=null;
   cache = { value: null, expiresAt: 0 };
 }
 
@@ -58,12 +58,12 @@ export async function getPricing() {
   if (cache.value && cache.expiresAt > now) return cache.value;
 
   const userPricing = await getUserPricing();
-  const automaticPricing = withOpenRouterAliases(dropNegativeRates(await pricingAutoKv.getAll()));
+  const automaticPricing = await automaticRates();
   const { PROVIDER_PRICING } = await import("open-sse/providers/pricing.js");
   const merged = {};
 
   for (const [provider, models] of Object.entries(PROVIDER_PRICING)) {
-    merged[provider] = { ...(automaticPricing[provider] || {}), ...models };
+    merged[provider] = { ...models, ...(automaticPricing[provider] || {}) };
     if (userPricing[provider]) {
       for (const [model, pricing] of Object.entries(userPricing[provider])) {
         merged[provider][model] = merged[provider][model]
@@ -93,25 +93,13 @@ export async function getPricing() {
   return merged;
 }
 
-export async function getPricingForModel(provider, model) {
+export async function getPricingForModel(provider, model, tier) {
   if (!model) return null;
   const userPricing = await getUserPricing();
-  if (provider && userPricing[provider]?.[model]) return userPricing[provider][model];
-  const { getPricingForModel: resolveConst, PROVIDER_PRICING, isFreeModel } = await import("open-sse/providers/pricing.js");
-  // A hand-written gateway price stays authoritative; then the fork's automatic sync
-  // (kv scope pricingAuto, incl. OpenRouter aliases); then the models.dev list price;
-  // the static tables remain the fallback.
-  if (provider && PROVIDER_PRICING[provider]?.[model]) return PROVIDER_PRICING[provider][model];
-  const automaticPricing = withOpenRouterAliases(dropNegativeRates(await pricingAutoKv.getAll()));
-  if (provider && automaticPricing[provider]?.[model]) return automaticPricing[provider][model];
-  const openRouterModel = provider ? `${provider}/${model}` : model;
-  if (automaticPricing.openrouter?.[openRouterModel]) return automaticPricing.openrouter[openRouterModel];
-  if (!isFreeModel(model)) {
-    const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
-    const synced = getCatalogPricing(provider, model);
-    if (synced) return synced;
-  }
-  return resolveConst(provider, model);
+  const {getCatalogPricing}=await import('open-sse/providers/catalogOverride.js');
+  const automatic=await automaticRates();
+  return resolveUsagePrice({provider,model,tier,manual:userPricing[provider],
+    automatic:automatic[provider],catalog:getCatalogPricing});
 }
 
 // Atomic merge inside transaction (per-provider read-modify-write)

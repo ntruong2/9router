@@ -1221,6 +1221,18 @@ body {
   padding-top: calc(0.75rem + env(safe-area-inset-top));
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
 }
+/* The mobile drawer overlays page content, unlike the docked sidebar. */
+.lg-mobile-sidebar > .lg-pane {
+  background-color: var(--color-surface);
+  --color-text-muted: color-mix(in srgb, var(--color-text-main) 76%, var(--color-surface));
+}
+.lg-mobile-sidebar .lg-nav-active {
+  background-color: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface));
+  box-shadow: none;
+}
+.lg-mobile-sidebar .lg-nav-active:hover {
+  background-color: color-mix(in srgb, var(--color-primary) 20%, var(--color-surface));
+}
 html.lg-scroll-locked,
 html.lg-scroll-locked body {
   overflow: hidden;

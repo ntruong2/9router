@@ -1,4 +1,8 @@
 import { makeKv } from "@/lib/db/helpers/kvStore.js";
+import { invalidate as invalidatePricing } from '@/lib/db/repos/pricingRepo.js';
+import { buildProviderAliases } from '../../../open-sse/providers/usagePricing.js';
+export { buildProviderAliases };
+export { RESERVED_ALIAS_NAMESPACES } from '../../../open-sse/providers/usagePricing.js';
 
 const autoPricingKv = makeKv("pricingAuto");
 const AUTO_PRICING_META_KEY = "_meta";
@@ -39,7 +43,22 @@ export async function syncOpenAiPricing(fetchImpl = fetch) {
   await autoPricingKv.set("codex", parsed);
   await updateAutomaticPricingMeta("openai", Object.keys(parsed).length);
   await updateAutomaticPricingMeta("codex", Object.keys(parsed).length);
+  invalidatePricing();
   return parsed;
+}
+
+function tokenRates(p) {
+  const raw={input:p.prompt,output:p.completion,cached:p.input_cache_read ?? p.cache_read ?? p.prompt,
+    cache_creation:p.input_cache_write ?? p.prompt};
+  if (p.input_cache_write_1h!=null) raw.cache_creation_1h=p.input_cache_write_1h;
+  const rates={};
+  for(const [key,value] of Object.entries(raw)) {
+    if(!['number','string'].includes(typeof value) || !String(value).trim()) return null;
+    const rate=Number(value)*1e6;
+    if(!Number.isFinite(rate) || rate<0) return null;
+    rates[key]=roundRate(rate);
+  }
+  return {...rates,reasoning:rates.output};
 }
 
 export function parseOpenRouterModels(body) {
@@ -47,12 +66,23 @@ export function parseOpenRouterModels(body) {
   const syncedAt = new Date().toISOString();
   return Object.fromEntries(models.flatMap((model) => {
     const pricing = model?.pricing || {};
-    const input = numberFrom(pricing.prompt) * 1_000_000;
-    const output = numberFrom(pricing.completion) * 1_000_000;
-    const cached = numberFrom(pricing.input_cache_read ?? pricing.cache_read ?? pricing.prompt) * 1_000_000;
-    // OpenRouter marks dynamic-price routers (openrouter/auto, ...) with -1: no fixed rate to store.
-    if (![input, output, cached].every((value) => Number.isFinite(value) && value >= 0)) return [];
-    return [[model.id, { input: roundRate(input), output: roundRate(output), cached: roundRate(cached), reasoning: roundRate(output), cache_creation: roundRate(input), source: "openrouter", syncedAt }]];
+    const rates=tokenRates(pricing);
+    if (!model.id || !rates) return [];
+    const tiers=[], schedules=[];
+    for(const offer of Array.isArray(pricing.overrides)?pricing.overrides:[]) {
+      if(!offer) continue;
+      const values=tokenRates({...pricing,...offer});
+      if(!values) continue;
+      const threshold=Number(offer.min_prompt_tokens);
+      if(offer.utc_start!=null || offer.utc_days) {
+        schedules.push({...values,start:offer.utc_start,end:offer.utc_end,days:offer.utc_days,threshold:threshold||0});
+      } else if(Number.isSafeInteger(threshold) && threshold>0) tiers.push({...values,threshold});
+    }
+    tiers.sort((a,b)=>a.threshold-b.threshold);
+    if(tiers.length) rates.long_context=tiers[0];
+    if(tiers.length>1) rates.context_tiers=tiers;
+    if(schedules.length) rates.schedules=schedules;
+    return [[model.id, {...rates,source:'openrouter',syncedAt}]];
   }));
 }
 
@@ -67,25 +97,6 @@ export function buildOpenAiAliases(openRouterPricing) {
   return aliases;
 }
 
-// KV keys owned by the sync itself; an OpenRouter namespace with the same name (openrouter/auto)
-// would otherwise overwrite the full OpenRouter table or the metadata.
-export const RESERVED_ALIAS_NAMESPACES = new Set(["openrouter", "_meta"]);
-
-export function buildProviderAliases(openRouterPricing) {
-  const aliases = {};
-  const namespaceMap = { openai: ["openai", "codex"], anthropic: ["anthropic", "claude"], google: ["google", "gemini"] };
-  for (const [modelId, pricing] of Object.entries(openRouterPricing)) {
-    const separator = modelId.indexOf("/");
-    if (separator <= 0 || modelId.includes(":")) continue;
-    const namespace = modelId.slice(0, separator);
-    if (RESERVED_ALIAS_NAMESPACES.has(namespace)) continue;
-    const model = modelId.slice(separator + 1);
-    for (const provider of namespaceMap[namespace] || [namespace]) {
-      (aliases[provider] ||= {})[model] = { ...pricing, source: "openrouter-alias" };
-    }
-  }
-  return aliases;
-}
 
 export async function syncOpenRouterPricing(fetchImpl = fetch) {
   const response = await fetchImpl(OPENROUTER_MODELS_URL, { headers: { Accept: "application/json" } });
@@ -99,6 +110,7 @@ export async function syncOpenRouterPricing(fetchImpl = fetch) {
     await updateAutomaticPricingMeta(provider, Object.keys(aliases).length);
   }
   await updateAutomaticPricingMeta("openrouter", Object.keys(parsed).length);
+  invalidatePricing();
   return parsed;
 }
 

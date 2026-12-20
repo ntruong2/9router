@@ -496,9 +496,38 @@ export function formatCost(cost) {
  * @returns {number} cost in dollars
  */
 export function calculateCostFromTokens(tokens, pricing) {
-  if (!tokens || !pricing) return 0;
+  return costParts(tokens,pricing)?.total ?? 0;
+}
 
-  let cost = 0;
+// Official API-equivalent prices, USD per million tokens. OAuth subscriptions
+// do not expose a bill. https://developers.openai.com/api/docs/pricing/
+export function openAIUsageRate(provider, model) {
+  if (!['codex','chatgpt','openai'].includes(provider)) return null;
+  if (/^gpt-image-2\.[56]-(sunburst|flare)$/.test(model)) {
+    return {input:5,cached:1.25,imageInput:8,imageCached:2,output:30};
+  }
+  return model==='gpt-6.3-astra' ? MODEL_PRICING[model] : null;
+}
+
+export function effectiveRates(pricing,inputTokens,timestamp=Date.now()) {
+  const tiers=pricing.context_tiers ?? (pricing.long_context?[pricing.long_context]:[]);
+  let rates=pricing;
+  for(const tier of tiers) if(inputTokens>tier.threshold) rates={...pricing,...tier};
+  if(!pricing.schedules?.length) return rates;
+  const date=new Date(timestamp);
+  const day=['sunday','monday','tuesday','wednesday','thursday','friday','saturday'][date.getUTCDay()];
+  const time=date.getUTCHours()*100+date.getUTCMinutes();
+  for(const offer of pricing.schedules) {
+    if(offer.days && !offer.days.includes(day)) continue;
+    if(offer.threshold && inputTokens<=offer.threshold) continue;
+    const {start,end}=offer;
+    if(start==null || (start<end ? time>=start && time<end : time>=start || time<end)) return {...rates,...offer};
+  }
+  return rates;
+}
+
+export function costParts(tokens, pricing, timestamp) {
+  if (!tokens || !pricing) return null;
 
   const inputTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
   const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
@@ -509,23 +538,26 @@ export function calculateCostFromTokens(tokens, pricing) {
 
   // Long-context tier: a request whose cache-inclusive prompt exceeds the
   // threshold bills every rate at the tier price (e.g. Claude Haiku 5.5 > 100K).
-  const longContext = pricing.long_context;
-  const rates = longContext && inputTokens > longContext.threshold
-    ? { ...pricing, ...longContext }
-    : pricing;
+  const rates = effectiveRates(pricing,inputTokens,timestamp);
 
-  cost += nonCachedInput * (rates.input / 1000000);
-
-  if (cachedTokens > 0) {
-    cost += cachedTokens * ((rates.cached || rates.input) / 1000000);
+  let input = nonCachedInput * rates.input;
+  let cached = cachedTokens * (rates.cached ?? rates.input);
+  if (rates.imageInput != null) {
+    // Hosted Responses counters are not a native image usage breakdown.
+    const images=tokens.image_input_tokens;
+    if (!Number.isSafeInteger(images) || images<0 || images>inputTokens) return null;
+    const hits=images===0 || !cachedTokens ? 0 : images===inputTokens ? cachedTokens : tokens.cached_image_tokens;
+    if (!Number.isSafeInteger(hits) || hits<0 || hits>Math.min(images,cachedTokens) || images-hits>nonCachedInput) return null;
+    input+=(images-hits)*(rates.imageInput-rates.input);
+    cached+=hits*(rates.imageCached-rates.cached);
   }
 
   const outputTokens = tokens.completion_tokens || tokens.output_tokens || 0;
-  cost += outputTokens * (rates.output / 1000000);
+  let output = outputTokens * rates.output;
 
   const reasoningTokens = tokens.reasoning_tokens || 0;
-  if (reasoningTokens > 0) {
-    cost += reasoningTokens * ((rates.reasoning || rates.output) / 1000000);
+  if (reasoningTokens > 0 && !pricing.reasoningIncluded) {
+    output += reasoningTokens * (rates.reasoning ?? rates.output);
   }
 
   if (cacheCreationTokens > 0) {
@@ -533,9 +565,10 @@ export function calculateCostFromTokens(tokens, pricing) {
     // the 5-minute rate. The 1h count is a subset of cache_creation_input_tokens.
     const oneHour = Math.min(cacheCreationTokens, tokens.cache_creation_1h_input_tokens || 0);
     const fiveMinute = cacheCreationTokens - oneHour;
-    cost += fiveMinute * ((rates.cache_creation || rates.input) / 1000000);
-    cost += oneHour * ((rates.cache_creation_1h || rates.input * 2) / 1000000);
+    input += fiveMinute * (rates.cache_creation ?? rates.input);
+    input += oneHour * (rates.cache_creation_1h ?? rates.input * 2);
   }
 
-  return cost;
+  if (![input,cached,output].every(n=>Number.isFinite(n) && n>=0)) return null;
+  return {inputCost:input/1e6,cachedCost:cached/1e6,outputCost:output/1e6,total:(input+cached+output)/1e6};
 }

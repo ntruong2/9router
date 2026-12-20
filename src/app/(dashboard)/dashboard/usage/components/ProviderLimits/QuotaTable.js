@@ -42,7 +42,7 @@ function formatResetTimeDisplay(resetTime) {
 /**
  * Get color classes based on remaining percentage
  */
-function getColorClasses(remainingPercentage) {
+function getColorClasses(remainingPercentage, classic = false) {
   if (remainingPercentage > 70) {
     return {
       text: "text-green-700 dark:text-green-400",
@@ -55,8 +55,8 @@ function getColorClasses(remainingPercentage) {
   if (remainingPercentage >= 30) {
     return {
       text: "text-orange-700 dark:text-orange-300",
-      bg: "bg-orange-500",
-      bgLight: "bg-orange-500/10",
+      bg: classic ? "bg-yellow-500" : "bg-orange-500",
+      bgLight: classic ? "bg-yellow-500/10" : "bg-orange-500/10",
       emoji: "🟡",
     };
   }
@@ -85,6 +85,7 @@ function sortQuotas(quotas, sortMode) {
  * Quota Table Component - Table-based display for quota data
  */
 export default function QuotaTable({
+  antigravity = false,
   quotas = [],
   compact = false,
   sortMode = "default",
@@ -128,7 +129,10 @@ export default function QuotaTable({
   const pageStart = sortedQuotas.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const pageEnd = Math.min(page * PAGE_SIZE, sortedQuotas.length);
 
-  const cellPad = compact ? "grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 gap-y-0.5 py-1 @[440px]:grid-cols-[4rem_minmax(0,1fr)_5.5rem_2rem] @[440px]:py-0" : "flex gap-2 py-2 px-3";
+  const columns = antigravity
+    ? '@[440px]:grid-cols-[min(34%,10rem)_minmax(0,1fr)_5.5rem_2rem]'
+    : '@[440px]:grid-cols-[4rem_minmax(0,1fr)_5.5rem_2rem]';
+  const cellPad = compact ? `grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 gap-y-0.5 py-1 ${columns} @[440px]:py-0` : "flex gap-2 py-2 px-3";
   const nameText = compact ? "text-xs" : "text-sm";
   const resetPrimary = compact ? "text-xs tabular-nums" : "text-sm";
   const resetSecondary = compact ? "text-[10px] leading-tight" : "text-xs";
@@ -147,11 +151,13 @@ export default function QuotaTable({
 
       <div className="space-y-px">
         {currentPageRows.map((quota) => {
+          const imageCount = antigravity && Number.isFinite(quota.localUsed) ? quota.localUsed : null;
+          const name = imageCount == null ? quota.name : quota.name.replace(/ · \d+ used$/, '');
           const isUnlimited = quota.unlimited === true;
           const isCreditBalance = quota.isCreditBalance === true;
           const colors = isCreditBalance
             ? { text: "text-blue-600 dark:text-blue-400", bg: "bg-blue-500", bgLight: "bg-blue-500/10", emoji: "💰" }
-            : getColorClasses(quota.colorPercentage ?? quota.remaining);
+            : getColorClasses(quota.colorPercentage ?? quota.remaining, antigravity);
           // Qoder flags open-ended plans with `neverExpires` (its API reports a
           // year-9999 sentinel). Return "-"/"Never expires" rather than an empty
           // countdown: the render below branches on `countdown !== "-"`, so an
@@ -199,11 +205,15 @@ export default function QuotaTable({
               className={`items-center hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${cellPad}`}
             >
               {/* Name */}
-              <div className={`flex min-w-0 items-center gap-1.5 ${compact?'':'w-36'}`}>
+              <div className={`flex min-w-0 items-center gap-1 ${compact?'':'w-36'}`}>
                 {!compact && <span className="text-[10px] shrink-0">{colors.emoji}</span>}
                 <span title={quota.name} className={`${nameText} font-semibold text-text-primary ${compact?'[overflow-wrap:anywhere]':'truncate'}`}>
-                  {quota.name}
+                  {name}
                 </span>
+                {imageCount != null && <span title={`${imageCount} images generated in this window`} className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-text-muted">
+                  <span aria-hidden="true" className="material-symbols-outlined text-[13px]">image</span>
+                  <span className="sr-only">Images generated: </span>{imageCount}
+                </span>}
               </div>
 
               {/* Progress + used/total */}
@@ -215,7 +225,7 @@ export default function QuotaTable({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.max(0, Math.min(100, Math.round(quota.remaining)))}
-                  className={`${compact ? "h-2 flex-1" : "h-1.5 border"} rounded-full overflow-hidden ${colors.bgLight} ${
+                  className={`${!compact ? "h-1.5 border" : antigravity ? "h-1 flex-1 border" : "h-2 flex-1"} rounded-full overflow-hidden ${colors.bgLight} ${
                     quota.remaining === 0 ? "border-border" : "border-transparent"
                   }`}
                 >

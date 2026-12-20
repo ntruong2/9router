@@ -58,17 +58,17 @@ function ValueCells({ item, viewMode, isSummary = false }) {
   return (
     <>
       <td className={`${CELL} text-right text-text-muted`}>
-        {isSummary && item.inputCost === undefined ? "—" : fmtCost(item.inputCost)}
+        {item.incompleteSplit || item.unknownPrices || item.inputCost === undefined ? "—" : fmtCost(item.inputCost)}
       </td>
       <td className={`${CELL} text-right text-text-muted`}>
-        {item.cachedCost ? fmtCost(item.cachedCost) : "—"}
+        {!item.incompleteSplit && !item.unknownPrices && item.cachedCost ? fmtCost(item.cachedCost) : "—"}
       </td>
       <td className={`${CELL} text-right text-text-muted`}>
-        {isSummary && item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
+        {item.incompleteSplit || item.unknownPrices || item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
       </td>
       <td className={`${CELL} text-right`}>
         <span className="text-[13px] font-semibold text-warning">
-          {fmtCost(item.totalCost || item.cost)}
+          {item.unknownPrices ? (item.cost ? `${fmtCost(item.cost)} + unknown` : 'Unknown price') : fmtCost(item.totalCost || item.cost)}
         </span>
       </td>
     </>

@@ -5,7 +5,7 @@ import Card from "@/shared/components/Card";
 import CodexHistory from './CodexHistory';
 import SpeedHeading from './SpeedHeading';
 import MoreRows from './MoreRows';
-import { filterAccounts, filterSessions, sortModels } from './speedFilters';
+import { filterAccounts, filterSessions, sortModels, groupPools, windowLabel } from './speedFilters';
 import Badge from '@/shared/components/Badge';
 import './speed.css';
 import ProviderIcon from '@/shared/components/ProviderIcon';
@@ -165,6 +165,7 @@ export default function SpeedStatsTab() {
   }, [period, revision]);
 
   const overall = data?.overall;
+  const {visible,missing}=groupPools(section==='Overview' ? data?.pools ?? [] : []);
   const models=section==='Models'?sortModels(data?.byModel??[],modelSort):[];
   const {accounts,health}=section==='Accounts'?filterAccounts(data,accountQuery,slowOnly):{accounts:[],health:[]};
   const sessions=section==='Sessions'?filterSessions(data?.sessions??[],sessionFilter):[];
@@ -358,12 +359,13 @@ export default function SpeedStatsTab() {
             <p className="mt-1 text-xs text-text-secondary">Current averages per window. Counts show fresh samples. Estimates cover the next 24 hours at recent usage rates.</p>
           </div>
           <div className="divide-y divide-border">
-            {data.pools.slice(0,limits.providers).map(pool => <details key={pool.provider} {...disclosure('pool:'+pool.provider)} className="px-4 py-1 text-xs tabular-nums text-text-secondary">
+            {visible.slice(0,limits.providers).map(pool => <details key={pool.provider} {...disclosure('pool:'+pool.provider)} className="px-4 py-1 text-xs tabular-nums text-text-secondary">
               <summary className="cursor-pointer py-2"><span className="inline-flex w-[92%] flex-wrap items-center gap-x-3 gap-y-1 align-middle">
                 <strong className="min-w-20 break-all text-sm text-text-main sm:min-w-28">{pool.provider}</strong>
                 <span className="ml-auto sm:order-last">{pool.measured}/{pool.enabled} measured</span>
                 <span className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 max-sm:basis-full sm:max-w-[60%]">
-                  {pool.windows.length ? pool.windows.slice(0,2).map(w=><span key={w.key} className="flex items-center gap-1 break-all sm:gap-2">{w.key}<meter className="w-10 sm:w-16" min="0" max="100" low="15" high="40" optimum="100" value={w.remaining} aria-label={`${w.key} remaining`}/><strong>{fmtPct(w.remaining/100)}</strong></span>) : 'No fresh quota samples.'}
+                  {pool.rank===0 && <strong className="text-amber-800 dark:text-amber-300">{pool.emptySoon>0?'Low forecast':'Slow'}</strong>}
+                  {pool.windows.length ? pool.windows.slice(0,2).map(w=><span key={w.key} className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere] sm:gap-2">{windowLabel(w.key)}<meter className="h-2 w-10 shrink-0 sm:w-16" min="0" max="100" low="20" high="40" optimum="100" value={w.remaining} aria-label={`${windowLabel(w.key)} remaining`}/><strong>{fmtPct(w.remaining/100)}</strong></span>) : 'No fresh quota samples.'}
                   {pool.windows.length>2 && <span>+{pool.windows.length-2} more</span>}
                 </span>
               </span></summary>
@@ -373,7 +375,7 @@ export default function SpeedStatsTab() {
                 <span>First estimated depletion: {pool.forecastMinutes == null ? '—' : `${pool.forecastMinutes} min`}</span>
               </div>
               <div className="flex flex-wrap gap-x-5 gap-y-1">
-                {pool.windows.length ? pool.windows.map(w=><span key={w.key} className="break-all">{w.key} <strong className="text-text-primary">{fmtPct(w.remaining/100)}</strong> left ({w.count})</span>) : 'No fresh quota samples.'}
+                {pool.windows.map(w=><span key={w.key} className="break-all">{windowLabel(w.key)} <strong className="text-text-primary">{fmtPct(w.remaining/100)}</strong> left ({w.count})</span>)}
               </div>
               {(pool.emptySoon > 0 || pool.slow > 0) && <div className="flex flex-wrap gap-x-4 font-medium text-amber-800 dark:text-amber-300">
                 {pool.emptySoon > 0 && <span>May run out within 1 hour: {pool.emptySoon}</span>}
@@ -382,7 +384,16 @@ export default function SpeedStatsTab() {
               </div>
             </details>)}
           </div>
-          {more('providers',data.pools)}
+          {more('providers',visible)}
+          {missing.length>0 && <details {...disclosure('missingQuota')} className="border-t border-border px-4 text-xs text-text-muted">
+            <summary className="cursor-pointer py-3 font-medium">No fresh quota data ({missing.length} {missing.length===1?'provider':'providers'})</summary>
+            <ul className="divide-y divide-border pb-2">
+              {missing.map(pool=><li key={pool.provider} className="flex justify-between gap-2 py-2">
+                <span className="break-all text-text-main">{pool.provider}</span>
+                <span className="shrink-0 tabular-nums">0/{pool.enabled} measured</span>
+              </li>)}
+            </ul>
+          </details>}
         </Card>
       )}
       {section==='Sessions' && data?.sessions && (

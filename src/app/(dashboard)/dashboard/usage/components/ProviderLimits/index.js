@@ -1707,6 +1707,7 @@ export default function ProviderLimits() {
                   </div>
                 ) : !quota?.message || rawQuotas.length > 0 ? (
                   <QuotaTable
+                    antigravity={conn.provider === 'antigravity'}
                     quotas={visibleQuotas}
                     compact
                     sortMode="default"

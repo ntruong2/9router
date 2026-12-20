@@ -440,6 +440,13 @@ export default {
         throw err;
       }
       const usage = readImageUsage(payload.usage);
+      const details = payload.usage?.input_tokens_details;
+      if (usage && Number.isSafeInteger(details?.image_tokens) &&
+          details.image_tokens + details.text_tokens === usage.tokens.prompt_tokens) {
+        usage.tokens.image_input_tokens = details.image_tokens;
+        const hits = details.cached_tokens_details?.image_tokens;
+        if (Number.isSafeInteger(hits)) usage.tokens.cached_image_tokens = hits;
+      }
       const result = imageResult(payload.created || nowSec(), data, usage);
       if (streamToClient) {
         if (usage && onUsage) await onUsage(usage.tokens);

@@ -1,4 +1,5 @@
 import { EventEmitter } from "events";
+import { usageModel } from 'open-sse/providers/usagePricing.js';
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
@@ -53,6 +54,12 @@ function getLocalDateKey(timestamp) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function mergeCosts(target, source) {
+  for (const field of ['inputCost','cachedCost','outputCost','unknownPrices']) {
+    if (source?.[field]!=null) target[field]=(target[field]||0)+source[field];
+  }
+}
+
 function addToCounter(target, key, values) {
   if (!target[key]) target[key] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 };
   target[key].requests += values.requests || 1;
@@ -60,6 +67,7 @@ function addToCounter(target, key, values) {
   target[key].completionTokens += values.completionTokens || 0;
   target[key].cachedTokens += values.cachedTokens || 0;
   target[key].cost += values.cost || 0;
+  mergeCosts(target[key],values.parts);
   if (values.meta) Object.assign(target[key], values.meta);
 }
 
@@ -68,7 +76,7 @@ function aggregateEntryToDay(day, entry) {
   const completionTokens = entry.tokens?.completion_tokens || entry.tokens?.output_tokens || 0;
   const cachedTokens = entry.tokens?.cached_tokens || entry.tokens?.cache_read_input_tokens || 0;
   const cost = entry.cost || 0;
-  const vals = { promptTokens, completionTokens, cachedTokens, cost };
+  const vals = { promptTokens, completionTokens, cachedTokens, cost, parts:entry.parts };
 
   day.requests = (day.requests || 0) + 1;
   day.promptTokens = (day.promptTokens || 0) + promptTokens;
@@ -140,17 +148,21 @@ import { readDiscount } from '../../../shared/services/cacheSavings.js';
 async function calculateCost(entry) {
   const {provider,model,tokens}=entry;
   if (!tokens || !provider || !model) return 0;
+  entry.parts = tokens.prompt_tokens || tokens.input_tokens || tokens.completion_tokens || tokens.output_tokens ? {unknownPrices:1} : {};
   try {
     const { getPricingForModel } = await import("./pricingRepo.js");
-    const pricing = await getPricingForModel(provider, model);
+    const pricing = await getPricingForModel(provider, model, tokens.service_tier);
     if (!pricing) return 0;
 
     // Delegate the actual math to the single source of truth (avoids the two
     // copies drifting apart — see open-sse/providers/pricing.js for the
     // cache-inclusive prompt_tokens convention this assumes).
-    const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
-    entry.discount = readDiscount(tokens,pricing);
-    return calculateCostFromTokens(tokens, pricing);
+    const { costParts } = await import("open-sse/providers/pricing.js");
+    const parts=costParts(tokens,pricing,entry.timestamp);
+    if (!parts) return 0;
+    entry.parts=parts;
+    entry.discount = readDiscount(tokens,pricing,entry.timestamp);
+    return parts.total;
   } catch (e) {
     console.error("Error calculating cost:", e);
     return 0;
@@ -273,6 +285,7 @@ export async function getActiveRequests() {
 // Latency for speed stats: ttft only exists for streamed responses (time to first chunk).
 function buildUsageMeta(entry) {
   const meta = {};
+  if (entry.parts) meta.parts=entry.parts;
   if (Number.isFinite(entry.discount)) meta.discount=entry.discount;
   const total = Number(entry.latency?.total);
   const ttft = Number(entry.latency?.ttft);
@@ -309,6 +322,7 @@ export async function getSpeedRows(period = "24h", limit = 20_000) {
 export async function saveRequestUsage(entry) {
   try {
     const db = await getAdapter();
+    entry={...entry,model:usageModel(entry.model,entry.tokens?.service_tier ?? entry.service_tier)};
 
     if (!entry.timestamp) entry.timestamp = new Date().toISOString();
     entry.cost = await calculateCost(entry);
@@ -545,6 +559,7 @@ export async function getUsageStats(period = "all") {
         stats.byProvider[prov].completionTokens += p.completionTokens || 0;
         stats.byProvider[prov].cachedTokens += p.cachedTokens || 0;
         stats.byProvider[prov].cost += p.cost || 0;
+        mergeCosts(stats.byProvider[prov],p);
       }
 
       for (const [mk, m] of Object.entries(day.byModel || {})) {
@@ -560,6 +575,7 @@ export async function getUsageStats(period = "all") {
         stats.byModel[statsKey].completionTokens += m.completionTokens || 0;
         stats.byModel[statsKey].cachedTokens += m.cachedTokens || 0;
         stats.byModel[statsKey].cost += m.cost || 0;
+        mergeCosts(stats.byModel[statsKey],m);
         if (dateKey > (stats.byModel[statsKey].lastUsed || "")) stats.byModel[statsKey].lastUsed = dateKey;
       }
 
@@ -577,6 +593,7 @@ export async function getUsageStats(period = "all") {
         stats.byAccount[accountKey].completionTokens += a.completionTokens || 0;
         stats.byAccount[accountKey].cachedTokens += a.cachedTokens || 0;
         stats.byAccount[accountKey].cost += a.cost || 0;
+        mergeCosts(stats.byAccount[accountKey],a);
         if (dateKey > (stats.byAccount[accountKey].lastUsed || "")) stats.byAccount[accountKey].lastUsed = dateKey;
       }
 
@@ -597,6 +614,7 @@ export async function getUsageStats(period = "all") {
         stats.byApiKey[akKey].completionTokens += ak.completionTokens || 0;
         stats.byApiKey[akKey].cachedTokens += ak.cachedTokens || 0;
         stats.byApiKey[akKey].cost += ak.cost || 0;
+        mergeCosts(stats.byApiKey[akKey],ak);
         if (dateKey > (stats.byApiKey[akKey].lastUsed || "")) stats.byApiKey[akKey].lastUsed = dateKey;
       }
 
@@ -613,6 +631,7 @@ export async function getUsageStats(period = "all") {
         stats.byEndpoint[epKey].completionTokens += ep.completionTokens || 0;
         stats.byEndpoint[epKey].cachedTokens += ep.cachedTokens || 0;
         stats.byEndpoint[epKey].cost += ep.cost || 0;
+        mergeCosts(stats.byEndpoint[epKey],ep);
         if (dateKey > (stats.byEndpoint[epKey].lastUsed || "")) stats.byEndpoint[epKey].lastUsed = dateKey;
       }
     }
@@ -661,7 +680,7 @@ export async function getUsageStats(period = "all") {
       cutoff = new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
     }
     const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ?`,
+      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens, meta FROM usageHistory WHERE timestamp >= ?`,
       [cutoff]
     );
 
@@ -671,6 +690,7 @@ export async function getUsageStats(period = "all") {
       const completionTokens = tokens.completion_tokens || tokens.output_tokens || r.completionTokens || 0;
       const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
       const entryCost = r.cost || 0;
+      const parts=parseJson(r.meta,{})?.parts;
       const providerDisplayName = providerNodeNameMap[r.provider] || r.provider;
 
       stats.totalPromptTokens += promptTokens;
@@ -684,6 +704,7 @@ export async function getUsageStats(period = "all") {
       stats.byProvider[r.provider].completionTokens += completionTokens;
       stats.byProvider[r.provider].cachedTokens += cachedTokens;
       stats.byProvider[r.provider].cost += entryCost;
+      mergeCosts(stats.byProvider[r.provider],parts);
 
       const modelKey = r.provider ? `${r.model} (${r.provider})` : r.model;
       if (!stats.byModel[modelKey]) {
@@ -694,6 +715,7 @@ export async function getUsageStats(period = "all") {
       stats.byModel[modelKey].completionTokens += completionTokens;
       stats.byModel[modelKey].cachedTokens += cachedTokens;
       stats.byModel[modelKey].cost += entryCost;
+      mergeCosts(stats.byModel[modelKey],parts);
       if (new Date(r.timestamp) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = r.timestamp;
 
       if (r.connectionId) {
@@ -707,6 +729,7 @@ export async function getUsageStats(period = "all") {
         stats.byAccount[accountKey].completionTokens += completionTokens;
         stats.byAccount[accountKey].cachedTokens += cachedTokens;
         stats.byAccount[accountKey].cost += entryCost;
+        mergeCosts(stats.byAccount[accountKey],parts);
         if (new Date(r.timestamp) > new Date(stats.byAccount[accountKey].lastUsed)) stats.byAccount[accountKey].lastUsed = r.timestamp;
       }
 
@@ -722,6 +745,7 @@ export async function getUsageStats(period = "all") {
           stats.byApiKey[akKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked, keyName, apiKeyKey: apiKeyMasked, lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey[akKey];
+        mergeCosts(ake,parts);
         ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
         if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
       } else {
@@ -729,6 +753,7 @@ export async function getUsageStats(period = "all") {
           stats.byApiKey["local-no-key"] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, rawModel: r.model, provider: providerDisplayName, apiKeyMasked: null, keyName: "Local (No API Key)", apiKeyKey: "local-no-key", lastUsed: r.timestamp };
         }
         const ake = stats.byApiKey["local-no-key"];
+        mergeCosts(ake,parts);
         ake.requests++; ake.promptTokens += promptTokens; ake.completionTokens += completionTokens; ake.cachedTokens += cachedTokens; ake.cost += entryCost;
         if (new Date(r.timestamp) > new Date(ake.lastUsed)) ake.lastUsed = r.timestamp;
       }
@@ -739,12 +764,22 @@ export async function getUsageStats(period = "all") {
         stats.byEndpoint[epKey] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0, endpoint, rawModel: r.model, provider: providerDisplayName, lastUsed: r.timestamp };
       }
       const epe = stats.byEndpoint[epKey];
+      mergeCosts(epe,parts);
       epe.requests++; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
       if (new Date(r.timestamp) > new Date(epe.lastUsed)) epe.lastUsed = r.timestamp;
     }
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
+  // Old rows have no pricing marker. Check zero-cost model groups once per
+  // distinct model, preserving explicitly free prices and free namespaces.
+  const {getPricingForModel}=await import('./pricingRepo.js');
+  for (const row of Object.values(stats.byModel)) {
+    if (!row.cost && row.inputCost==null && !row.unknownPrices && (row.promptTokens || row.completionTokens)) {
+      const rate=await getPricingForModel(row.provider,row.rawModel);
+      if (!rate || rate.input || rate.output) row.unknownPrices=row.requests;
+    }
+  }
   return stats;
 }
 

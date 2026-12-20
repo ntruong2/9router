@@ -596,6 +596,7 @@ export function parseQuotaData(provider, data) {
           imageModels.forEach(([modelKey, quota]) => {
             normalizedQuotas.push({
               name: quota.displayName || modelKey,
+              localUsed: quota.localUsed,
               modelKey,
               used: quota.used || 0,
               total: quota.total || 0,

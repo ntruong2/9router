@@ -1,7 +1,55 @@
 import { describe, expect, it } from "vitest";
+import {costParts} from 'open-sse/providers/pricing.js';
+import {resolveUsagePrice,usageModel} from 'open-sse/providers/usagePricing.js';
+import {readDiscount} from '@/shared/services/cacheSavings.js';
 import { buildOpenAiAliases, buildProviderAliases, parseOpenAiPricingHtml, parseOpenRouterModels } from "@/shared/services/pricingSync.js";
 
 describe("automatic pricing sync", () => {
+  it('maps priority to the Fast usage name once, preserving context and reasoning',()=>{
+    expect(usageModel('demo[1m]','priority')).toBe('demo[1m](fast)');
+    expect(usageModel('demo[1m](high)','priority')).toBe('demo[1m](fast-high)');
+    expect(usageModel('demo(fast-low)','priority')).toBe('demo(fast-low)');
+    expect(usageModel('demo','default')).toBe('demo');
+  });
+  it('doubles Fast exactly once across providers, tiers and base price overrides',()=>{
+    const rate={input:2,output:10,cached:.1,cache_creation:3,reasoning:10,long_context:{threshold:100,input:4,output:15}};
+    const args={provider:'codex',model:'demo[1m](fast-low)',automatic:{demo:rate}};
+    expect(resolveUsagePrice({...args,tier:'priority'})).toMatchObject({input:4,output:20,cached:.2,cache_creation:6,reasoning:20,long_context:{input:8,output:30}});
+    expect(resolveUsagePrice({...args,provider:'other',model:'demo',tier:'fast',manual:{demo:rate}}).input).toBe(4);
+    expect(resolveUsagePrice({...args,model:'demo',tier:'priority',automatic:{demo:rate,'demo(fast)':{input:7,output:11}}}).input).toBe(4);
+    expect(resolveUsagePrice({...args,model:'demo(high)'}).input).toBe(2);
+    expect(resolveUsagePrice({...args,model:'demo-fast',automatic:{'demo-fast':rate}}).input).toBe(2);
+  });
+  it('uses the applicable threshold and request UTC time for both billing and savings',()=>{
+    const pricing={prompt:'0.000001',completion:'0.000003',input_cache_read:0};
+    const rates=parseOpenRouterModels({data:[{id:'layers',pricing:{...pricing,overrides:[{min_prompt_tokens:200,prompt:'0.000004'},{min_prompt_tokens:100,prompt:'0.000002'}]}},
+      {id:'timed',pricing:{...pricing,overrides:[{utc_start:2300,utc_end:100,prompt:'0.000007'}]}}]});
+    expect(costParts({prompt_tokens:200},rates.layers).total).toBeCloseTo(.0004,9);
+    expect(costParts({prompt_tokens:201},rates.layers).total).toBeCloseTo(.000804,9);
+    for(const [time,rate] of [['23:00',7],['00:59',7],['01:00',1]]) {
+      const timestamp=`2026-12-20T${time}:00Z`;
+      const tokens={prompt_tokens:200,cached_tokens:100};
+      expect(costParts(tokens,rates.timed,timestamp).total).toBeCloseTo(rate/10000,9);
+      expect(readDiscount(tokens,rates.timed,timestamp)).toBeCloseTo(rate/10000,9);
+    }
+  });
+  it('uses the base price even when a separate Fast price exists',()=>{
+    const base='gpt-6.3-astra',model=base+'(fast-low)';
+    const catalog=()=>({input:3,output:12});
+    const args={provider:'codex',model,catalog};
+    expect(resolveUsagePrice(args).input).toBe(6);
+    expect(resolveUsagePrice({...args,automatic:{[base+'(fast)']:{input:14,output:70}}}).input).toBe(6);
+    expect(resolveUsagePrice({...args,model:'cline-free/abc'}).input).toBe(0);
+    expect(resolveUsagePrice({...args,model:'demo:free'}).input).toBe(0);
+  });
+  it('converts cache writes and context tiers without mistaking timed offers for context rates',()=>{
+    const rates=parseOpenRouterModels({data:[{id:'openai/demo',pricing:{prompt:'0.000009',completion:'0.00004',input_cache_read:'0',input_cache_write:'0.000011',input_cache_write_1h:'0.00002',overrides:[
+      {utc_start:0,utc_end:100,prompt:'0.000003'},
+      {min_prompt_tokens:272000,prompt:'0.000018',completion:'0.00006',input_cache_read:'0.0000008',input_cache_write:'0.000022'},
+    ]}},{id:'bad',pricing:{prompt:'oops',completion:'0'}}]});
+    expect(rates['openai/demo']).toMatchObject({input:9,cached:0,cache_creation:11,cache_creation_1h:20,long_context:{threshold:272000,input:18,output:60,cached:0.8,cache_creation:22}});
+    expect(rates.bad).toBeUndefined();
+  });
   it("parses OpenAI pricing cards", () => {
     const html = "GPT-6.2 Sol Input:\\n$2.00 / 1M tokens\\n\\nCached input:\\n$0.10 / 1M tokens\\n\\nOutput:\\n$10.00 / 1M tokens";
     expect(parseOpenAiPricingHtml(html, ["gpt-6.2-sol"])["gpt-6.2-sol"]).toMatchObject({ input: 2, cached: 0.1, output: 10 });

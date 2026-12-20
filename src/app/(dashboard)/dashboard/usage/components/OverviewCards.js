@@ -7,6 +7,7 @@ const fmt = (n) => new Intl.NumberFormat().format(n || 0);
 const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
 
 export default function OverviewCards({ stats }) {
+  const missing=Object.values(stats.byModel||{}).filter(row=>row.unknownPrices);
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-4">
       <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
@@ -27,9 +28,13 @@ export default function OverviewCards({ stats }) {
       </Card>
       <Card className="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
         <span className="text-text-muted text-xs uppercase font-semibold sm:text-sm">Est. Cost</span>
-        <span className="w-full truncate text-lg font-bold text-warning tabular-nums xl:text-xl" title={`~${fmtCost(stats.totalCost)}`}>~{fmtCost(stats.totalCost)}</span>
+        <span className="w-full truncate text-lg font-bold text-warning tabular-nums xl:text-xl">{missing.length && !stats.totalCost ? 'Unknown price' : `~${fmtCost(stats.totalCost)}${missing.length?' +':''}`}</span>
         <span className="text-[10px] text-text-muted">Estimated, not actual billing</span>
       </Card>
+      {missing.length>0 && <details className="col-span-full break-words text-xs text-amber-800 dark:text-amber-300">
+        <summary className="cursor-pointer py-2">Unknown price · {fmt(missing.reduce((n,r)=>n+r.unknownPrices,0))} requests excluded from cost</summary>
+        {missing.map(row=><p key={`${row.provider}/${row.rawModel}`}>{row.provider}/{row.rawModel} · {fmt(row.unknownPrices)}</p>)}
+      </details>}
     </div>
   );
 }
