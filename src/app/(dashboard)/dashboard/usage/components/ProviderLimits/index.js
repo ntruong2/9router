@@ -1551,11 +1551,12 @@ export default function ProviderLimits() {
           return (
             <Card
               key={conn.id}
+              data-quota-card=""
               padding="none"
-              className={`min-w-0 ${isInactive ? "opacity-60" : ""}`}
+              className={`@container flex min-w-0 flex-col ${isInactive ? "opacity-60" : ""}`}
             >
-              <div className="px-3 py-2 border-b border-black/10 dark:border-white/10">
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="px-3 pt-4 pb-1 sm:px-4">
+                <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-start gap-2">
                     <div className="w-8 h-8 shrink-0 rounded-md flex items-center justify-center overflow-hidden">
                       <ProviderIcon
@@ -1569,40 +1570,38 @@ export default function ProviderLimits() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-text-primary truncate">
-                        {providerLabel(conn.provider)}
+                      <h3 className="text-sm font-semibold text-text-primary [overflow-wrap:anywhere]">
+                        {getConnectionLabel(conn) || providerLabel(conn.provider)}
                       </h3>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+                        {getConnectionLabel(conn) && <span>{providerLabel(conn.provider)}</span>}
                       {isRecommended && (
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 px-1 py-px text-[9px] font-semibold leading-4 text-emerald-700 dark:text-emerald-300" title="Recommended account">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-emerald-700 dark:text-emerald-300" title="Recommended account">
                           <span className="material-symbols-outlined text-[10px]">auto_awesome</span>
-                          Top
+                          Recommended
                         </span>
                       )}
                       {quotaHealth?.stale && (
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-1 py-px text-[9px] font-semibold leading-4 text-amber-700 dark:text-amber-300" title="Quota data is stale">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-amber-700 dark:text-amber-300" title="Quota data is stale">
                           <span className="material-symbols-outlined text-[10px]">schedule</span>
                           Stale
                         </span>
                       )}
                       {forecast && smartQuotaAlerts && (
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-orange-500/10 px-1 py-px text-[9px] font-semibold leading-4 text-orange-700 dark:text-orange-300" title="Estimated time until quota exhaustion">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-orange-700 dark:text-orange-300" title="Estimated time until quota exhaustion">
                           <span className="material-symbols-outlined text-[10px]">trending_down</span>
                           ~{Math.max(1, Math.round(forecast.hoursUntilEmpty))}h
                         </span>
                       )}
                       {quotaAlert?.resetSoon && smartQuotaAlerts && (
-                        <span className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-blue-500/10 px-1 py-px text-[9px] font-semibold leading-4 text-blue-700 dark:text-blue-300" title="Quota reset soon">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-blue-700 dark:text-blue-300" title="Quota reset soon">
                           <span className="material-symbols-outlined text-[10px]">event_upcoming</span>
                           Reset
                         </span>
                       )}
-                      {getConnectionLabel(conn) ? (
-                        <p className="text-xs text-text-muted truncate">
-                          {getConnectionLabel(conn)}
-                        </p>
-                      ) : null}
+                      </div>
                       {sessionLoad && (
-                        <p className={`text-[11px] ${sessionLoad.overloaded ? "font-semibold text-amber-700 dark:text-amber-300" : "text-text-muted"}`}>
+                        <p className={`mt-1 text-xs ${sessionLoad.overloaded ? "font-semibold text-amber-700 dark:text-amber-300" : "text-text-muted"}`}>
                           {sessionLoad.activeRequests}/{sessionLoad.maxConcurrent ?? "∞"} requests active
                           {sessionLoad.overloaded && " · At capacity"}
                           {sessionLoad.ewmaLatencyMs > 0 && ` · ${Math.round(sessionLoad.ewmaLatencyMs)}ms avg`}
@@ -1662,130 +1661,6 @@ export default function ProviderLimits() {
                     </div>
                   </div>
 
-                  <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-1 sm:w-auto">
-                    {(isCodex || claudeReset) && (
-                      <>
-                        <Tooltip
-                          text={
-                            resetCreditCount > 0
-                              ? claudeReset
-                                ? `Use your reset now (${resetCreditCount} left, use by ${formatCreditDate(claudeReset.expiresAt)}) · refills ${formatClaudeResetClears(claudeReset.clears)}`
-                                : `Use one ${resetLabel}. Available: ${resetCreditCount}`
-                              : `No ${resetLabel}s available`
-                          }
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setResetConfirmState({ connection: conn, resetCreditCount })}
-                            disabled={resetCreditCount <= 0 || isLoading || rowBusy}
-                            aria-label={
-                              resetCreditCount > 0
-                                ? `Use one ${resetLabel}. ${resetCreditCount} available.`
-                                : `No ${resetLabel}s available`
-                            }
-                            className={`flex h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 disabled:cursor-not-allowed disabled:opacity-60 ${
-                              resetCreditCount > 0
-                                ? "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
-                                : "lg-inset text-text-muted"
-                            }`}
-                          >
-                            <span className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
-                              {isResettingLimit ? "progress_activity" : "restart_alt"}
-                            </span>
-                            <span>{resetCreditCount}</span>
-                          </button>
-                        </Tooltip>
-                        <Tooltip text={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}>
-                          <button
-                            type="button"
-                            onClick={() => (isCodex ? handleViewCodexResetCredits(conn) : handleViewClaudeResets(conn, claudeReset))}
-                            disabled={isLoading || rowBusy}
-                            aria-label={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}
-                            className="flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
-                          >
-                            <span className="material-symbols-outlined text-[17px]">schedule</span>
-                          </button>
-                        </Tooltip>
-                      </>
-                    )}
-                    {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (() => {
-                      const cfg = autoPingConfigs[conn.provider] || {};
-                      const isReactive = cfg.connections?.[conn.id] === true;
-                      const schedule = cfg.schedules?.[conn.id];
-                      const isSchedule = schedule?.enabled === true;
-                      const isActive = isReactive || isSchedule;
-
-                      const activeModes = [];
-                      if (isReactive) activeModes.push("On reset");
-                      if (isSchedule) {
-                        const summary = getScheduleSlotLabels(schedule).join(" / ");
-                        activeModes.push(`Scheduled (${summary || "active"})`);
-                      }
-                      const tooltipText = activeModes.length > 0
-                        ? `Auto-ping active: ${activeModes.join(" + ")}. Click to configure.`
-                        : conn.provider === "codex"
-                          ? "Auto-starts the next 5h Codex window after reset or on schedule. Click to configure."
-                          : "Auto-starts a new window on quota reset or fixed schedule. Click to configure.";
-
-                      return (
-                        <Tooltip text={tooltipText}>
-                          <button
-                            type="button"
-                            onClick={() => setScheduleConnection(conn)}
-                            aria-label="Configure auto-ping"
-                            className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${isActive ? "text-primary" : "text-text-muted"}`}
-                          >
-                            <span className="material-symbols-outlined text-[18px]">bolt</span>
-                          </button>
-                        </Tooltip>
-                      );
-                    })()}
-                    <Tooltip text="Refresh quota">
-                      <button
-                        type="button"
-                        onClick={() => refreshProvider(conn.id, conn.provider)}
-                        disabled={isLoading || rowBusy}
-                        aria-label="Refresh quota"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
-                      >
-                        <span
-                          className={`material-symbols-outlined text-[18px] text-text-muted ${isLoading ? "animate-spin" : ""}`}
-                        >
-                          refresh
-                        </span>
-                      </button>
-                    </Tooltip>
-                    <Tooltip text="Edit connection">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedConnection(conn);
-                          setShowEditModal(true);
-                        }}
-                        disabled={rowBusy}
-                        aria-label="Edit connection"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary transition-colors disabled:opacity-50"
-                      >
-                        <span className="material-symbols-outlined text-[18px]">
-                          edit
-                        </span>
-                      </button>
-                    </Tooltip>
-                    <Tooltip text="Delete connection">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteConnection(conn.id)}
-                        disabled={rowBusy}
-                        aria-label="Delete connection"
-                        className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-red-500/10 text-red-500 transition-colors disabled:opacity-50"
-                      >
-                        <span
-                          className={`material-symbols-outlined text-[18px] ${deletingId === conn.id ? "animate-pulse" : ""}`}
-                        >
-                          delete
-                        </span>
-                      </button>
-                    </Tooltip>
                     <div
                       className="inline-flex items-center pl-0.5"
                       title={
@@ -1795,7 +1670,8 @@ export default function ProviderLimits() {
                       }
                     >
                       <Toggle
-                        size="sm"
+                        size="md"
+                        title={`Toggle ${getConnectionLabel(conn) || providerLabel(conn.provider)}`}
                         checked={conn.isActive ?? true}
                         disabled={rowBusy}
                         onChange={(nextActive) =>
@@ -1803,11 +1679,10 @@ export default function ProviderLimits() {
                         }
                       />
                     </div>
-                  </div>
                 </div>
               </div>
 
-              <div className="px-2 py-1.5">
+              <div className="flex-1 px-3 py-1 sm:px-4">
                 {isLoading ? (
                   <div className="text-center py-5 text-text-muted">
                     <span className="material-symbols-outlined text-[28px] animate-spin">
@@ -1877,6 +1752,132 @@ export default function ProviderLimits() {
                   </div>
                 )}
               </div>
+              <footer className="mx-3 flex flex-wrap items-center gap-0.5 border-t border-border py-2 sm:mx-4 [@container(max-width:280px)]:[&_button]:px-0">
+                    {(isCodex || claudeReset) && (
+                      <>
+                        <Tooltip
+                          text={
+                            resetCreditCount > 0
+                              ? claudeReset
+                                ? `Use your reset now (${resetCreditCount} left, use by ${formatCreditDate(claudeReset.expiresAt)}) · refills ${formatClaudeResetClears(claudeReset.clears)}`
+                                : `Use one ${resetLabel}. Available: ${resetCreditCount}`
+                              : `No ${resetLabel}s available`
+                          }
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setResetConfirmState({ connection: conn, resetCreditCount })}
+                            disabled={resetCreditCount <= 0 || isLoading || rowBusy}
+                            aria-label={
+                              resetCreditCount > 0
+                                ? `Use one ${resetLabel}. ${resetCreditCount} available.`
+                                : `No ${resetLabel}s available`
+                            }
+                            className={`flex h-9 min-w-10 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 disabled:cursor-not-allowed disabled:opacity-60 ${
+                              resetCreditCount > 0
+                                ? "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+                                : "lg-inset text-text-muted"
+                            }`}
+                          >
+                            <span className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
+                              {isResettingLimit ? "progress_activity" : "restart_alt"}
+                            </span>
+                            <span className="hidden @[400px]:inline">Reset</span><span>{resetCreditCount}</span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip text={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}>
+                          <button
+                            type="button"
+                            onClick={() => (isCodex ? handleViewCodexResetCredits(conn) : handleViewClaudeResets(conn, claudeReset))}
+                            disabled={isLoading || rowBusy}
+                            aria-label={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-black/10 text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
+                          >
+                            <span className="material-symbols-outlined text-[17px]">schedule</span>
+                          </button>
+                        </Tooltip>
+                      </>
+                    )}
+                    {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (() => {
+                      const cfg = autoPingConfigs[conn.provider] || {};
+                      const isReactive = cfg.connections?.[conn.id] === true;
+                      const schedule = cfg.schedules?.[conn.id];
+                      const isSchedule = schedule?.enabled === true;
+                      const isActive = isReactive || isSchedule;
+
+                      const activeModes = [];
+                      if (isReactive) activeModes.push("On reset");
+                      if (isSchedule) {
+                        const summary = getScheduleSlotLabels(schedule).join(" / ");
+                        activeModes.push(`Scheduled (${summary || "active"})`);
+                      }
+                      const tooltipText = activeModes.length > 0
+                        ? `Auto-ping active: ${activeModes.join(" + ")}. Click to configure.`
+                        : conn.provider === "codex"
+                          ? "Auto-starts the next 5h Codex window after reset or on schedule. Click to configure."
+                          : "Auto-starts a new window on quota reset or fixed schedule. Click to configure.";
+
+                      return (
+                        <Tooltip text={tooltipText}>
+                          <button
+                            type="button"
+                            onClick={() => setScheduleConnection(conn)}
+                            aria-label="Configure auto-ping"
+                            className={`flex h-9 items-center justify-center gap-1 rounded-full px-2 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${isActive ? "text-primary" : "text-text-muted"}`}
+                          >
+                            <span className="material-symbols-outlined text-[18px]">bolt</span><span className="hidden text-xs @[400px]:inline">Auto-ping</span>
+                          </button>
+                        </Tooltip>
+                      );
+                    })()}
+                    <span className="flex-1" />
+                    <Tooltip text="Refresh quota">
+                      <button
+                        type="button"
+                        onClick={() => refreshProvider(conn.id, conn.provider)}
+                        disabled={isLoading || rowBusy}
+                        aria-label="Refresh quota"
+                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
+                      >
+                        <span
+                          className={`material-symbols-outlined text-[18px] text-text-muted ${isLoading ? "animate-spin" : ""}`}
+                        >
+                          refresh
+                        </span>
+                      </button>
+                    </Tooltip>
+                    <Tooltip text="Edit connection">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedConnection(conn);
+                          setShowEditModal(true);
+                        }}
+                        disabled={rowBusy}
+                        aria-label="Edit connection"
+                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary transition-colors disabled:opacity-50"
+                      >
+                        <span className="material-symbols-outlined text-[18px]">
+                          edit
+                        </span>
+                      </button>
+                    </Tooltip>
+                    <Tooltip text="Delete connection">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteConnection(conn.id)}
+                        disabled={rowBusy}
+                        aria-label="Delete connection"
+                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-red-500/10 text-red-500 transition-colors disabled:opacity-50"
+                      >
+                        <span
+                          className={`material-symbols-outlined text-[18px] ${deletingId === conn.id ? "animate-pulse" : ""}`}
+                        >
+                          delete
+                        </span>
+                      </button>
+                    </Tooltip>
+              </footer>
             </Card>
           );
         })}
