@@ -3,6 +3,17 @@ import { getSpeedRows, SPEED_PERIODS } from "@/lib/db/index.js";
 import { buildSpeedStats } from "@/shared/services/speedStats.js";
 import { readLiveSpeed } from "@/shared/services/liveSpeed.js";
 import { listPins } from '@/lib/db/repos/sessionPins.js';
+import { getProviderConnections } from '@/models';
+import { buildPoolOverview } from '@/shared/services/poolOverview.js';
+
+let overview;
+function readPools() {
+  if (!overview || overview.expires <= Date.now()) {
+    overview = {expires:Date.now()+60000, result:getProviderConnections({isActive:true})
+      .then(rows=>buildPoolOverview(rows)).catch(()=>null)};
+  }
+  return overview.result;
+}
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +25,7 @@ function speedStats(period) {
   const entry = { expires: Infinity };
   entry.result = getSpeedRows(period).then(async ({ rows, accountNames }) => {
     const stats = buildSpeedStats(rows, { accountNames });
+    stats.pools = await readPools();
     stats.sessions = (await listPins()).map(({connectionId,...pin}) => ({
       ...pin, account:accountNames[connectionId] || connectionId.slice(0,8),
     }));

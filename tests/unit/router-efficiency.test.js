@@ -8,6 +8,15 @@ vi.mock('../../open-sse/utils/proxyFetch.js',()=>({proxyAwareFetch:Object.assign
 import { selectQuotaAccount } from '@/shared/services/smartQuotaDecision.js';
 
 const now = Date.now();
+it('keeps windows separate and counts concurrent depletion only with usable history',async()=>{
+  const {buildPoolOverview}=await import('@/shared/services/poolOverview.js');
+  const a=account('a',20,120);
+  a.smartQuotaHistory=[{...account('a',40,120).smartQuotaSnapshot,fetchedAt:at(-11)},a.smartQuotaSnapshot];
+  const [pool]=buildPoolOverview([a,{...a,id:'b'},{provider:'codex',id:'c'}, {...a,isActive:false}],now);
+  expect(pool).toMatchObject({enabled:3,measured:2,emptySoon:2,forecastMinutes:9});
+  expect(pool.windows.map(w=>w.remaining)).toEqual([20,95]);
+  expect(buildPoolOverview([account('d',50,10)],now)[0]).toMatchObject({resetSoon:1,forecastMinutes:null});
+});
 const at = minutes => new Date(now + minutes * 60000).toISOString();
 it('refreshes nearest expiry first',()=>{
   const rows=[15,1].map(m=>({provider:'codex',authType:'oauth',refreshToken:'fake',expiresAt:at(m)}));

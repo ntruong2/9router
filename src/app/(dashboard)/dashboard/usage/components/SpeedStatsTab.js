@@ -234,10 +234,37 @@ export default function SpeedStatsTab() {
         </Card>
       )}
 
+      {data?.pools === null && <p className="text-sm text-text-secondary">Quota data unavailable. Retrying in one minute.</p>}
+      {data?.pools?.length > 0 && (
+        <Card className="min-w-0 overflow-hidden p-0">
+          <div className="border-b border-border px-4 py-3">
+            <h3 className="text-sm font-semibold text-text-primary">Quota by provider</h3>
+            <p className="mt-1 text-xs text-text-secondary">Current averages per window. Counts show fresh samples. Estimates cover the next 24 hours at recent usage rates.</p>
+          </div>
+          <div className="divide-y divide-border">
+            {data.pools.map(pool => <div key={pool.provider} className="space-y-2 px-4 py-3 text-xs tabular-nums text-text-secondary">
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <strong className="break-all text-sm text-text-primary">{pool.provider}</strong>
+                <span>Measured {pool.measured} of {pool.enabled} enabled</span>
+                <span>Reset within 30 min with quota to spare: {pool.resetSoon}</span>
+                <span>First estimated depletion: {pool.forecastMinutes == null ? '—' : `${pool.forecastMinutes} min`}</span>
+              </div>
+              <div className="flex flex-wrap gap-x-5 gap-y-1">
+                {pool.windows.length ? pool.windows.map(w=><span key={w.key} className="break-all">{w.key} <strong className="text-text-primary">{fmtPct(w.remaining/100)}</strong> left ({w.count})</span>) : 'No fresh quota samples.'}
+              </div>
+              {(pool.emptySoon > 0 || pool.slow > 0) && <div className="flex flex-wrap gap-x-4 font-medium text-amber-800 dark:text-amber-300">
+                {pool.emptySoon > 0 && <span>May run out within 1 hour: {pool.emptySoon}</span>}
+                {pool.slow > 0 && <span>Accounts with median first text ≥ 10 s: {pool.slow}</span>}
+              </div>}
+            </div>)}
+          </div>
+        </Card>
+      )}
       {data?.sessions && (
         <Card className="min-w-0 overflow-hidden p-0">
           <div className="border-b border-border px-4 py-3">
             <h3 className="text-sm font-semibold text-text-primary">Pinned sessions · {data.sessions.length}</h3>
+            <p className="mt-1 text-xs text-text-secondary">Cache drops: from 80% or more to below 50% on requests with at least 4,096 input tokens. Changes shown are possible clues.</p>
             <p className="mt-1 text-xs text-text-secondary">Sessions expire after 6 hours of inactivity. Switches and cached input are measured over each session, regardless of the selected period. A dash means no cache data was reported.</p>
           </div>
           {!data.sessions.length ? <p className="p-4 text-sm text-text-secondary">No active pins with a stable session ID.</p> : (
@@ -251,7 +278,9 @@ export default function SpeedStatsTab() {
                     <td className="px-4 py-2 font-mono">{pin.session}</td><td className="px-4 py-2">{pin.provider}</td>
                     <td className="max-w-[240px] truncate px-4 py-2" title={pin.account}>{pin.account}</td>
                     <td className={`px-4 py-2 text-right ${pin.switches?'font-semibold text-amber-800 dark:text-amber-300':''}`}>{pin.switches}</td>
-                    <td className="px-4 py-2 text-right">{fmtPct(pin.cacheRatio)}</td>
+                    <td className="px-4 py-2 text-right">{fmtPct(pin.cacheRatio)}
+                      {pin.cacheDrops > 0 && <div className="font-medium text-amber-800 dark:text-amber-300">Drops: {pin.cacheDrops} · Latest sample: {fmtPct(pin.lastCache)}<br/>Last drop: {pin.changes.join(', ') || 'no tracked change'}</div>}
+                    </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right">{new Date(pin.updated).toLocaleTimeString()}</td>
                   </tr>)}
                 </tbody>

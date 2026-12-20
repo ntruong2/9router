@@ -26,6 +26,8 @@ it('shares speed work by period, expires and retries failures', async () => {
   const read = period => speed(new Request(`http://localhost/api/usage/speed?period=${period}`));
   const responses = await Promise.all([read('24h'),read('24h'),read('1h')]);
   const body = await responses[2].json();
+  expect(body.pools[0]).toMatchObject({provider:'codex',enabled:1,windows:[]});
+  expect(JSON.stringify(body.pools)).not.toContain('secret');
   expect(body.live).toMatchObject({running:0,waiting:0,attempts:0,errorRate:null,fallbackRate:null});
   expect(body.sessions).toEqual([{session:'anon',account:'abcdefgh',switches:1,cacheRatio:0.5}]);
   expect(await responses[0].json()).toEqual(await responses[1].json());
