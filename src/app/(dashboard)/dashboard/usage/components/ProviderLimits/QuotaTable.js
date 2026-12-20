@@ -128,7 +128,7 @@ export default function QuotaTable({
   const pageStart = sortedQuotas.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const pageEnd = Math.min(page * PAGE_SIZE, sortedQuotas.length);
 
-  const cellPad = compact ? "grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 gap-y-1 py-2" : "flex gap-2 py-2 px-3";
+  const cellPad = compact ? "grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-2 gap-y-0.5 py-1 @[440px]:grid-cols-[4rem_minmax(0,1fr)_5.5rem_2rem] @[440px]:py-0" : "flex gap-2 py-2 px-3";
   const nameText = compact ? "text-xs" : "text-sm";
   const resetPrimary = compact ? "text-xs tabular-nums" : "text-sm";
   const resetSecondary = compact ? "text-[10px] leading-tight" : "text-xs";
@@ -207,7 +207,7 @@ export default function QuotaTable({
               </div>
 
               {/* Progress + used/total */}
-              <div className={`min-w-0 flex-1 ${compact ? "col-span-2 col-start-1 row-start-2 flex items-center gap-2" : "space-y-1.5"}`}>
+              <div className={`min-w-0 flex-1 ${compact ? "col-span-2 col-start-1 row-start-2 flex items-center gap-2 @[440px]:col-span-1 @[440px]:col-start-2 @[440px]:row-start-1" : "space-y-1.5"}`}>
                 {!isUnlimited && !isCreditBalance && (
                 <div
                   role="progressbar"
@@ -228,7 +228,7 @@ export default function QuotaTable({
 
                 <div className={`flex items-center justify-between gap-1 min-w-0 text-xs ${compact && !isUnlimited && !isCreditBalance ? 'max-w-[48%]' : ''}`}>
                   <span
-                    className={`text-text-secondary tabular-nums truncate ${compact && !isUnlimited && !isCreditBalance ? 'min-w-0 w-14 text-right' : ''}`}
+                    className={`text-text-secondary tabular-nums ${compact ? 'min-w-0 [overflow-wrap:anywhere]' : 'truncate'} ${compact && !isUnlimited && !isCreditBalance ? 'w-14 text-right' : ''}`}
                     title={
                       isUnlimited
                         ? `${quota.used.toLocaleString()} used · Unlimited`
@@ -252,11 +252,11 @@ export default function QuotaTable({
               </div>
 
               {/* Reset time */}
-              <div className={`min-w-0 shrink ${compact?'col-start-2 row-start-1 text-right':''}`}>
+              <div className={`min-w-0 shrink ${compact?'col-start-2 row-start-1 text-right @[440px]:col-start-3':''}`}>
                 {countdown !== "-" || resetDisplay ? (
                   compact ? (
                     <div
-                      className={`${resetPrimary} max-w-36 text-text-secondary truncate`}
+                      className={`${resetPrimary} max-w-36 text-text-secondary [overflow-wrap:anywhere]`}
                       title={resetSecondaryText || ""}
                     >
                       {countdown !== "-" ? countdownLabel : renderResetCell(resetPrimary)}
@@ -285,7 +285,7 @@ export default function QuotaTable({
                 <button
                   type="button"
                   onClick={() => onHideQuota(quota)}
-                  className={`inline-flex shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5 ${compact ? "col-start-3 row-span-2 row-start-1 size-8" : "h-8 w-8"}`}
+                  className={`inline-flex shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5 ${compact ? "col-start-3 row-span-2 row-start-1 size-8 @[440px]:col-start-4 @[440px]:row-span-1" : "h-8 w-8"}`}
                   title="Hide this quota row"
                   aria-label={`Hide quota ${quota.name}`}
                 >

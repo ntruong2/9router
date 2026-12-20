@@ -45,6 +45,7 @@ import {
 } from "./utils";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
+import Badge from "@/shared/components/Badge";
 import { ConfirmModal, EditConnectionModal } from "@/shared/components";
 import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal";
 import UsageCredentialModal from "./UsageCredentialModal";
@@ -66,6 +67,8 @@ const KIRO_METHOD_LABELS = {
   imported: "Imported Token",
   api_key: "API Key",
 };
+
+const accountAction = "flex min-h-11 w-full flex-col items-center justify-center rounded px-1 py-1 text-[10px] leading-tight whitespace-nowrap text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:opacity-50 dark:hover:bg-white/5 [&_.material-symbols-outlined]:text-[18px]";
 
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",
@@ -265,6 +268,7 @@ export default function ProviderLimits() {
   const addNotification = useNotificationStore((state) => state.addNotification);
   const [expiringFirst, setExpiringFirst] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
+  const [showMobileSettings, setShowMobileSettings] = useState(false);
   const [bulkToggling, setBulkToggling] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(CONNECTIONS_PAGE_SIZE);
@@ -1162,15 +1166,24 @@ export default function ProviderLimits() {
   const connectionsPageSummary = getConnectionsPaginationSummary(pagination);
   const isCustomPageSize = !ACCOUNT_PAGE_SIZE_OPTIONS.includes(pageSize);
   const pageSizeLabel = getPageSizeLabel(pageSize, isCustomPageSize);
+  const clearFilters = () => {
+    setProviderMenuOpen(false);
+    setProviderFilter('all');
+    setAccountFilter('all');
+    setPage(1);
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3 sm:space-y-6">
       {/* Header Controls */}
-      <div className="quota-toolbar" role="group" aria-label="Quota controls">
+      <div className="quota-toolbar lg-surface relative z-10 rounded-[18px] p-2 sm:p-4" role="group" aria-label="Quota controls">
+        <div className="qt-layout" data-expanded={showMobileSettings}>
         <div className="qt-row">
           <div className="qt-group qt-filters">
-          <div className="relative">
+          <div className="relative" onKeyDown={e=>{if(e.key==='Escape'){setProviderMenuOpen(false);e.currentTarget.querySelector('button').focus();}}}>
+            <label htmlFor="quota-provider">Provider</label>
             <button
+              id="quota-provider"
               type="button"
               onClick={() => setProviderMenuOpen((prev) => !prev)}
               className="qt-control lg-inset"
@@ -1269,10 +1282,9 @@ export default function ProviderLimits() {
             )}
           </div>
           <div className="qt-field">
-            <span aria-hidden="true" className="material-symbols-outlined">
-              account_circle
-            </span>
+            <label htmlFor="quota-status">Account status</label>
             <select
+              id="quota-status"
               value={accountFilter}
               onChange={(event) => {
                 const nextValue = event.target.value;
@@ -1293,8 +1305,9 @@ export default function ProviderLimits() {
           </div>
 
           <div className="qt-field">
-          <span aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h11M3 11h8M3 17h5M17 8v12m-4-4 4 4 4-4" /></svg></span>
+          <label htmlFor="quota-sort">Sort by</label>
           <select
+            id="quota-sort"
             value={expiringFirst && quotaSortMode==='default' ? 'expiring' : quotaSortMode}
             onChange={({target:{value}}) => {
               setExpiringFirst(value==='expiring');
@@ -1305,14 +1318,25 @@ export default function ProviderLimits() {
           >
             {QUOTA_SORT_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
-                {option.label}
+                {option.value === 'default' ? 'Default sort' : option.label}
               </option>
             ))}
             <option value="expiring" disabled={!expiringFirst && !hasQuotaReset}>Expiring first</option>
           </select>
           </div>
+          <Button variant="ghost" className="qt-clear" title="Clear filters" aria-label="Clear filters" disabled={providerFilter==='all' && accountFilter==='all'} onClick={clearFilters}>
+            <span className="qt-long">Clear filters</span>
+            <svg className="qt-short" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4h18l-7 8v7l-4 2v-9zM17 15l5 5m0-5-5 5"/></svg>
+          </Button>
           </div>
-          <div className="qt-group qt-end qt-limits">
+          <button type="button" className="qt-settings rounded-lg text-text-secondary hover:bg-surface-2" aria-expanded={showMobileSettings}
+            aria-controls="quota-limits quota-toggles" onClick={()=>setShowMobileSettings(open=>!open)}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">tune</span>
+            Settings
+            {providerFilter !== 'all' && <span className="ml-auto text-[11px]">Pin: {sessionPin[providerFilter]===true?'ON':'OFF'}</span>}
+            <span aria-hidden="true" className={`material-symbols-outlined text-[16px] ${showMobileSettings?'rotate-180':''}`}>expand_more</span>
+          </button>
+          <div id="quota-limits" className="qt-group qt-end qt-limits">
           {providerFilter !== "all" && (
             <label className="qt-control lg-inset" title="Maximum concurrent requests per account (empty = unlimited)">
               <span className="material-symbols-outlined text-[14px]">speed</span>
@@ -1367,7 +1391,7 @@ export default function ProviderLimits() {
           </div>
         </div>
         <div className="qt-row">
-          <div className="qt-group qt-toggles">
+          <div id="quota-toggles" className="qt-group qt-toggles">
 
           <button
             type="button"
@@ -1377,7 +1401,7 @@ export default function ProviderLimits() {
             title="Prefer accounts with healthier fresh quota"
           >
             <span className="material-symbols-outlined text-[14px]">auto_awesome</span>
-            <span>Smart Use</span>
+            <span>Smart<span className="qt-long"> Use</span></span>
           </button>
 
           <button
@@ -1410,7 +1434,7 @@ export default function ProviderLimits() {
             title="Refresh quota in the background while the dashboard is closed"
           >
             <span className="material-symbols-outlined text-[14px]">sync</span>
-            <span>Background</span>
+            <span className="qt-long">Background</span><span className="qt-short" aria-hidden="true">BG sync</span>
           </button>
 
           {providerFilter !== "all" && (
@@ -1447,7 +1471,7 @@ export default function ProviderLimits() {
             >
               {autoRefresh ? "toggle_on" : "toggle_off"}
             </span>
-            <span>Auto</span>
+            <span className={autoRefresh?'qt-long':''}>Auto</span>
             {autoRefresh && <RefreshCountdown key={lastUpdated?.getTime?.() ?? 0} />}
           </button>
 
@@ -1484,6 +1508,7 @@ export default function ProviderLimits() {
           </details>
           </div>
         </div>
+        </div>
         {flagError && <span role="alert" className="text-red-600">Could not save. Try again.</span>}
       </div>
 
@@ -1504,11 +1529,7 @@ export default function ProviderLimits() {
             <h3 className="mt-2 text-base font-semibold text-text-primary">{emptyState.title}</h3>
             <p className="mt-1 mb-4 max-w-md text-sm text-text-secondary">{emptyState.description}</p>
             {hasEligibleConnections ? (
-              <Button variant="secondary" onClick={() => {
-                setProviderFilter("all");
-                setAccountFilter("all");
-                setPage(1);
-              }}>Reset filters</Button>
+              <Button variant="secondary" onClick={clearFilters}>Reset filters</Button>
             ) : (
               <Button icon="add" onClick={() => router.push("/dashboard/providers")}>Add provider</Button>
             )}
@@ -1555,7 +1576,7 @@ export default function ProviderLimits() {
               padding="none"
               className={`@container flex min-w-0 flex-col ${isInactive ? "opacity-60" : ""}`}
             >
-              <div className="px-3 pt-4 pb-1 sm:px-4">
+              <div className="px-3 pt-3 sm:px-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-start gap-2">
                     <div className="w-8 h-8 shrink-0 rounded-md flex items-center justify-center overflow-hidden">
@@ -1570,44 +1591,32 @@ export default function ProviderLimits() {
                       />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-text-primary [overflow-wrap:anywhere]">
+                      <h3 className="text-sm font-medium text-text-main [overflow-wrap:anywhere]">
                         {getConnectionLabel(conn) || providerLabel(conn.provider)}
                       </h3>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
+                      <div className="mt-0.5 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-text-muted @[440px]:gap-x-2">
                         {getConnectionLabel(conn) && <span>{providerLabel(conn.provider)}</span>}
                       {isRecommended && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-emerald-700 dark:text-emerald-300" title="Recommended account">
-                          <span className="material-symbols-outlined text-[10px]">auto_awesome</span>
-                          Recommended
-                        </span>
+                        <Badge size="sm" variant="success" dot><span className="hidden @[400px]:inline">Recommended</span><span className="@[400px]:hidden" title="Recommended account">Top</span></Badge>
                       )}
                       {quotaHealth?.stale && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-amber-700 dark:text-amber-300" title="Quota data is stale">
-                          <span className="material-symbols-outlined text-[10px]">schedule</span>
-                          Stale
-                        </span>
+                        <Badge size="sm" variant="warning" dot>Stale</Badge>
                       )}
                       {forecast && smartQuotaAlerts && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-orange-700 dark:text-orange-300" title="Estimated time until quota exhaustion">
-                          <span className="material-symbols-outlined text-[10px]">trending_down</span>
-                          ~{Math.max(1, Math.round(forecast.hoursUntilEmpty))}h
-                        </span>
+                        <Badge size="sm" variant="warning">~{Math.max(1, Math.round(forecast.hoursUntilEmpty))}h left</Badge>
                       )}
                       {quotaAlert?.resetSoon && smartQuotaAlerts && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-blue-500/10 px-1.5 py-px text-[11px] font-semibold leading-4 text-blue-700 dark:text-blue-300" title="Quota reset soon">
-                          <span className="material-symbols-outlined text-[10px]">event_upcoming</span>
-                          Reset
-                        </span>
+                        <Badge size="sm" variant="info">Reset soon</Badge>
                       )}
-                      </div>
                       {sessionLoad && (
-                        <p className={`mt-1 text-xs ${sessionLoad.overloaded ? "font-semibold text-amber-700 dark:text-amber-300" : "text-text-muted"}`}>
-                          {sessionLoad.activeRequests}/{sessionLoad.maxConcurrent ?? "∞"} requests active
+                        <span title="Active requests / limit" className={`tabular-nums ${sessionLoad.overloaded ? "font-semibold text-amber-700 dark:text-amber-300" : "text-text-muted"}`}>
+                          {sessionLoad.activeRequests}/{sessionLoad.maxConcurrent ?? "∞"} active
                           {sessionLoad.overloaded && " · At capacity"}
                           {sessionLoad.ewmaLatencyMs > 0 && ` · ${Math.round(sessionLoad.ewmaLatencyMs)}ms avg`}
                           {sessionLoad.recentErrors > 0 && ` · ${sessionLoad.recentErrors} recent error${sessionLoad.recentErrors === 1 ? "" : "s"}`}
-                        </p>
+                        </span>
                       )}
+                      </div>
                       {imageLoad && imageLoad.running > 0 && (
                         <p className={`text-[11px] ${imageLoad.overloaded ? "font-semibold text-orange-700 dark:text-orange-300" : "text-text-muted"}`}>
                           {imageLoad.running}/{imageLoad.maxConcurrent ?? "∞"} image jobs
@@ -1752,7 +1761,7 @@ export default function ProviderLimits() {
                   </div>
                 )}
               </div>
-              <footer className="mx-3 flex flex-wrap items-center gap-0.5 border-t border-border py-2 sm:mx-4 [@container(max-width:280px)]:[&_button]:px-0">
+              <footer className="mx-3 grid grid-cols-3 gap-x-1 border-t border-border py-0.5 @[330px]:flex @[330px]:justify-end @[330px]:[&>div]:min-w-11 sm:mx-4">
                     {(isCodex || claudeReset) && (
                       <>
                         <Tooltip
@@ -1773,16 +1782,12 @@ export default function ProviderLimits() {
                                 ? `Use one ${resetLabel}. ${resetCreditCount} available.`
                                 : `No ${resetLabel}s available`
                             }
-                            className={`flex h-9 min-w-10 items-center justify-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 disabled:cursor-not-allowed disabled:opacity-60 ${
-                              resetCreditCount > 0
-                                ? "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
-                                : "lg-inset text-text-muted"
-                            }`}
+                            className={accountAction}
                           >
                             <span className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
                               {isResettingLimit ? "progress_activity" : "restart_alt"}
                             </span>
-                            <span className="hidden @[400px]:inline">Reset</span><span>{resetCreditCount}</span>
+                            <span>Reset ({resetCreditCount})</span>
                           </button>
                         </Tooltip>
                         <Tooltip text={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}>
@@ -1791,9 +1796,10 @@ export default function ProviderLimits() {
                             onClick={() => (isCodex ? handleViewCodexResetCredits(conn) : handleViewClaudeResets(conn, claudeReset))}
                             disabled={isLoading || rowBusy}
                             aria-label={isCodex ? "View Codex reset credit expiry" : "View Claude Code reset expiry"}
-                            className="flex h-9 w-9 items-center justify-center rounded-full border border-black/10 text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
+                            className={accountAction}
                           >
                             <span className="material-symbols-outlined text-[17px]">schedule</span>
+                            <span>Expiry</span>
                           </button>
                         </Tooltip>
                       </>
@@ -1823,27 +1829,29 @@ export default function ProviderLimits() {
                             type="button"
                             onClick={() => setScheduleConnection(conn)}
                             aria-label="Configure auto-ping"
-                            className={`flex h-9 items-center justify-center gap-1 rounded-full px-2 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${isActive ? "text-primary" : "text-text-muted"}`}
+                            className={`${accountAction} aria-pressed:text-primary`}
+                            aria-pressed={isActive}
                           >
-                            <span className="material-symbols-outlined text-[18px]">bolt</span><span className="hidden text-xs @[400px]:inline">Auto-ping</span>
+                            <span className="material-symbols-outlined">bolt</span><span>Auto-ping</span>
                           </button>
                         </Tooltip>
                       );
                     })()}
-                    <span className="flex-1" />
+                    <span className="hidden flex-1 @[330px]:block" />
                     <Tooltip text="Refresh quota">
                       <button
                         type="button"
                         onClick={() => refreshProvider(conn.id, conn.provider)}
                         disabled={isLoading || rowBusy}
                         aria-label="Refresh quota"
-                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors disabled:opacity-50"
+                        className={accountAction}
                       >
                         <span
-                          className={`material-symbols-outlined text-[18px] text-text-muted ${isLoading ? "animate-spin" : ""}`}
+                          className={`material-symbols-outlined ${isLoading ? "animate-spin" : ""}`}
                         >
                           refresh
                         </span>
+                        <span>Refresh</span>
                       </button>
                     </Tooltip>
                     <Tooltip text="Edit connection">
@@ -1855,11 +1863,12 @@ export default function ProviderLimits() {
                         }}
                         disabled={rowBusy}
                         aria-label="Edit connection"
-                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary transition-colors disabled:opacity-50"
+                        className={accountAction}
                       >
                         <span className="material-symbols-outlined text-[18px]">
                           edit
                         </span>
+                        <span>Edit</span>
                       </button>
                     </Tooltip>
                     <Tooltip text="Delete connection">
@@ -1868,13 +1877,14 @@ export default function ProviderLimits() {
                         onClick={() => handleDeleteConnection(conn.id)}
                         disabled={rowBusy}
                         aria-label="Delete connection"
-                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-red-500/10 text-red-500 transition-colors disabled:opacity-50"
+                        className={`${accountAction} enabled:hover:text-red-500`}
                       >
                         <span
                           className={`material-symbols-outlined text-[18px] ${deletingId === conn.id ? "animate-pulse" : ""}`}
                         >
                           delete
                         </span>
+                        <span>Delete</span>
                       </button>
                     </Tooltip>
               </footer>
