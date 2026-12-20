@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { getQuotaRemainingPercentage } from '../../../shared/services/smartQuota.js';
+import { forecastQuota, getQuotaRemainingPercentage, SMART_QUOTA_STALE_MS } from '../../../shared/services/smartQuota.js';
 
 const HOUR=3600000, DAY=24*HOUR;
 const hourOf=at=>Math.floor(at/HOUR)*HOUR;
@@ -47,6 +47,65 @@ export function reconcileDrops(db,key,started,samples,sample) {
 }
 
 export {account as accountRef};
+
+function forecast(accounts,bucket,now) {
+  const result={enabled:accounts.length,covered:0,atRisk:0,empty:0,earliest:null};
+  for (const c of accounts) {
+    const latest=c.smartQuotaSnapshot;
+    const at=Date.parse(latest?.fetchedAt);
+    const current=latest?.quotas?.find(q=>q.key===bucket);
+    const end=Date.parse(current?.resetAt);
+    const remaining=getQuotaRemainingPercentage(current);
+    if (!(end>now && at<=now && now-at<=SMART_QUOTA_STALE_MS) || remaining==null) continue;
+    if (remaining===0) { result.empty++; continue; }
+    const series=[];
+    for (const s of c.smartQuotaHistory || []) {
+      const time=Date.parse(s.fetchedAt);
+      if (!(time<at && time>=now-DAY)) continue;
+      const q=s.quotas?.find(row=>row.key===bucket);
+      if (getQuotaRemainingPercentage(q)==null || Math.abs(Date.parse(q.resetAt)-end)>=60000 || !Date.parse(q.resetAt)) continue;
+      series.push({fetchedAt:s.fetchedAt,quotas:[{key:bucket,resetAt:current.resetAt,remainingPercentage:getQuotaRemainingPercentage(q)}]});
+    }
+    if (!series.some(s=>Date.parse(s.fetchedAt)<=at-60000)) continue;
+    result.covered++;
+    series.push({fetchedAt:latest.fetchedAt,quotas:[{...current,remainingPercentage:remaining}]});
+    const estimate=forecastQuota(series,null,now);
+    if (!estimate) continue;
+    result.atRisk++;
+    const when=Date.parse(estimate.estimatedAt);
+    result.earliest=Math.min(result.earliest??when,when);
+  }
+  return result;
+}
+
+export function readHistory(db,period,accounts,now=Date.now(),view='events',page=0) {
+  const start=now-({'24h':1,'7d':7,'30d':30}[period])*DAY;
+  const detail=Math.max(start,now-7*DAY);
+  const active=accounts.filter(c=>c.provider==='codex' && c.isActive!==false);
+  const names=new Map(active.map(c=>[account(c.id),c.name || c.email || account(c.id).slice(0,8)]));
+  const label=ref=>names.get(ref)||ref?.slice(0,8);
+  const hours=db.all(`SELECT * FROM codexHours WHERE hour BETWEEN ? AND ? ORDER BY hour DESC,bucket`,[hourOf(start),now]);
+  // Recompute the first partial hour where raw observations are still retained.
+  if (start===detail && start!==hourOf(start)) {
+    while (hours.at(-1)?.hour===hourOf(start)) hours.pop();
+    const bounds=[start,hourOf(start)+HOUR];
+    hours.push(...db.all(`SELECT ? AS hour,bucket,count(*) samples,sum(used) used,sum(resets) resets,0 switches,0 drops
+      FROM codexSamples WHERE at>=? AND at<? GROUP BY bucket`,[hourOf(start),...bounds]));
+    const counts=db.get(`SELECT sum(kind='switch') switches,sum(kind='drop') drops FROM codexEvents WHERE at>=? AND at<?`,bounds);
+    if (counts.switches || counts.drops) hours.push({hour:hourOf(start),bucket:'events',...counts});
+  }
+  const args=[detail,now,page*50];
+  const rows=view==='samples'
+    ? db.all('SELECT * FROM codexSamples WHERE at BETWEEN ? AND ? ORDER BY at DESC,rowid DESC LIMIT 51 OFFSET ?',args)
+      .map(row=>({...row,account:label(row.account)}))
+    : db.all('SELECT at,kind,data FROM codexEvents WHERE at BETWEEN ? AND ? ORDER BY at DESC,id DESC LIMIT 51 OFFSET ?',args)
+      .map(({at,kind,data})=>{
+        const e=JSON.parse(data);
+        return {at,kind,...e,account:label(e.account),from:label(e.from),to:label(e.to)};
+      });
+  return {hours,rows:rows.slice(0,50),more:rows.length>50,
+    forecast:{session:forecast(active,'session',now),weekly:forecast(active,'weekly',now)}};
+}
 
 export function pruneHistory(db,now) {
   db.run('DELETE FROM codexSamples WHERE at < ?', [now-7*DAY]);

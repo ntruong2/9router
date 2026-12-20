@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useState } from "react";
 import Card from "@/shared/components/Card";
+import CodexHistory from './CodexHistory';
 import { SegmentedControl } from "@/shared/components";
 import { SPEED_RATING_THRESHOLDS } from "@/shared/services/speedStats.js";
 
@@ -246,6 +247,7 @@ export default function SpeedStatsTab() {
         </Card>
       )}
 
+      <CodexHistory />
       {data?.health?.length>0 && <Card className="min-w-0 overflow-hidden p-0">
         <div className="border-b border-border px-4 py-3">
           <h3 className="text-sm font-semibold text-text-primary">Account reliability</h3>

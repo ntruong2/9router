@@ -1,9 +1,30 @@
 import {it,expect} from 'vitest';
 import {createNodeSqliteAdapter} from '@/lib/db/adapters/nodeSqliteAdapter.js';
 import {TABLES,buildCreateTableSql} from '@/lib/db/schema.js';
-import {recordQuota,pruneHistory} from '@/lib/db/repos/codexHistory.js';
+import {recordQuota,pruneHistory,readHistory} from '@/lib/db/repos/codexHistory.js';
 
 const now=Date.now(), day=86400000;
+it('shows coverage separately from risk and excludes expired or stale windows',async()=>{
+  const db=await database();
+  const accounts=['private','idle','stale'].map((id,i)=>{
+    const smartQuotaHistory=[sample(-30,80),sample(i===2?-20:0,i===1?80:20)];
+    return {id,provider:'codex',smartQuotaHistory,smartQuotaSnapshot:smartQuotaHistory[1]};
+  });
+  try {
+    recordQuota(db,'private',sample(0,20),now);
+    const result=readHistory(db,'24h',accounts,now);
+    expect(result.forecast.session).toMatchObject({enabled:3,covered:2,atRisk:1});
+    expect(result.forecast.weekly.covered).toBe(0);
+    expect(result.hours[0].samples).toBe(1);
+    expect(JSON.stringify(result)).not.toContain('private');
+    expect(readHistory(db,'30d',accounts,now+8*day).hours).toHaveLength(1);
+    expect(readHistory(db,'7d',accounts,now+8*day).hours).toHaveLength(0);
+  } finally { db.close(); }
+});
+it('rejects unsupported periods before accessing the database',async()=>{
+  const {GET}=await import('@/app/api/usage/codex-history/route.js');
+  expect((await GET(new Request('http://localhost/api/usage/codex-history?period=all'))).status).toBe(400);
+});
 const at=m=>new Date(now+m*60000).toISOString();
 const sample=(m,value,end=60)=>({fetchedAt:at(m),quotas:[{key:'session',remainingPercentage:value,resetAt:at(end)}]});
 async function database(){
