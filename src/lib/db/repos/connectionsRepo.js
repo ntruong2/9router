@@ -161,6 +161,12 @@ export async function createProviderConnection(data) {
       const incomingWs = data.providerSpecificData?.chatgptAccountId;
       existing = all.find(c => {
         if (c.authType !== "oauth" || c.email !== data.email) return false;
+        if (data.provider === "chatgpt") {
+          const registration = data.providerSpecificData;
+          return registration?.clientId && registration.subject &&
+            registration.clientId === c.providerSpecificData?.clientId &&
+            registration.subject === c.providerSpecificData?.subject;
+        }
 
         // Codex/OpenAI can issue multiple OAuth grants for the same email.
         // Refresh tokens are rotated single-use; collapsing a new login onto an

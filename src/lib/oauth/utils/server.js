@@ -1167,28 +1167,32 @@ const CHATGPT_PROXY_TIMEOUT_MS = 300000; // 5 minutes
 const CHATGPT_PROXY_PORT = CHATGPT_FIXED_PORT;
 const chatgptPendingExchanges = new Map();
 
-// OpenAI issues this host's ChatGPT client id (oaiapp_…) only on the callback.
-// A failed code exchange must not lose it: the next sign-in has to reuse the
-// registration instead of starting another dynamic one.
 const CHATGPT_CLIENT_ID_RE = /^oaiapp_[A-Za-z0-9_-]+$/;
-let chatgptIssuedClientId = "";
-
-export function rememberChatGptClientId(clientId) {
-  if (typeof clientId === "string" && CHATGPT_CLIENT_ID_RE.test(clientId)) chatgptIssuedClientId = clientId;
-  return chatgptIssuedClientId;
+export function beginChatGptExchange(session, supplied) {
+  const clientId = supplied || session.clientId;
+  if (session.status !== "pending" || !CHATGPT_CLIENT_ID_RE.test(clientId) || (session.clientId && clientId !== session.clientId)) {
+    throw new Error("Invalid or already used ChatGPT registration. Start again.");
+  }
+  session.clientId = clientId;
+  session.status = "exchanging";
+  return clientId;
 }
 
-export function getChatGptClientId() {
-  return chatgptIssuedClientId;
+export function validateChatGptExchange(state, session, tokens) {
+  if (getChatGptSessionStatus(state) !== session) throw new Error("Sign-in cancelled or expired.");
+  checkImportEmail(session.expectedEmail, tokens.email);
+  if (session.subject && session.subject !== tokens.providerSpecificData?.subject) throw new Error("ChatGPT account changed.");
+  if (session.expectedEmail && tokens.isActive !== true) throw new Error("ChatGPT plan access was not granted.");
 }
 
-export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail }) {
+export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail, clientId, subject, hostId }) {
   if (!state || !codeVerifier || !redirectUri || !nonce) return false;
   const cutoff = Date.now() - CHATGPT_PROXY_TIMEOUT_MS;
   for (const [key, entry] of chatgptPendingExchanges) {
     if (entry.createdAt < cutoff) chatgptPendingExchanges.delete(key);
   }
   chatgptPendingExchanges.set(state, {
+    clientId, subject, hostId,
     expectedEmail,
     codeVerifier,
     redirectUri,
@@ -1206,6 +1210,8 @@ export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce
 }
 
 export function getChatGptSessionStatus(state) {
+  const session = chatgptPendingExchanges.get(state);
+  if (session && session.createdAt + CHATGPT_PROXY_TIMEOUT_MS <= Date.now()) chatgptPendingExchanges.delete(state);
   return chatgptPendingExchanges.get(state) || null;
 }
 
@@ -1241,15 +1247,10 @@ export function startChatGptProxy() {
 
       const code = url.searchParams.get("code");
       const state = url.searchParams.get("state");
-      // A returning sign-in may omit the issued id; fall back to this host's registration.
-      const clientId = url.searchParams.get("client_id") || getChatGptClientId();
+      let clientId;
       const errorParam = url.searchParams.get("error");
-      const session = state ? chatgptPendingExchanges.get(state) : null;
-
-      // Keep the issued registration even if this exchange fails.
-      if (clientId) rememberChatGptClientId(clientId);
-
-      if (!session) {
+      const session = getChatGptSessionStatus(state);
+      if (session?.status !== "pending") {
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
         res.end(renderCodexResultPage(false, "This sign-in expired or was not started here. Start again."));
         return;
@@ -1260,6 +1261,7 @@ export function startChatGptProxy() {
         if (errorParam) throw new Error(url.searchParams.get("error_description") || errorParam);
         if (!code) throw new Error("No authorization code received");
 
+        clientId = beginChatGptExchange(session, url.searchParams.get("client_id"));
         const { exchangeTokens } = await import("../providers.js");
         const { createProviderConnection, getProviderConnectionById, updateProviderConnection } = await import("@/models");
 
@@ -1271,8 +1273,7 @@ export function startChatGptProxy() {
           state,
           { clientId, nonce: session.nonce }
         );
-        if (session.expectedEmail && getChatGptSessionStatus(state) !== session) throw new Error("Import cancelled.");
-        checkImportEmail(session.expectedEmail, tokenData.email);
+        validateChatGptExchange(state, session, tokenData);
         const expiresAt = tokenData.expiresIn
           ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
           : null;
@@ -1282,7 +1283,8 @@ export function startChatGptProxy() {
         let connection = null;
         if (session.reconnectConnectionId) {
           const existing = await getProviderConnectionById(session.reconnectConnectionId);
-          if (existing?.provider === "chatgpt") {
+          if (existing?.provider !== "chatgpt") throw new Error("ChatGPT registration no longer exists.");
+          if (existing) {
             // Drop empty values so a sign-in without an email does not blank the stored one.
             const fresh = Object.fromEntries(Object.entries(tokenData).filter(([, value]) => value != null));
             connection = await updateProviderConnection(existing.id, {
@@ -1319,7 +1321,8 @@ export function startChatGptProxy() {
         if (err?.code === "invalid_grant" && !session.retried && clientId) {
           try {
             const { generateAuthData } = await import("../providers.js");
-            const next = await generateAuthData("chatgpt", session.redirectUri, { clientId });
+            const next = await generateAuthData("chatgpt", session.redirectUri, { clientId, hostId: session.hostId });
+            session.status = "pending";
             // Keep the original state so the modal keeps polling the attempt it
             // started; only the verifier and nonce are renewed.
             const authUrl = new URL(next.authUrl);

@@ -75,10 +75,12 @@ const chatgpt = {
     issuedClientId: issuedClientId(meta.clientId),
   }),
 
-  buildAuthUrl: (config, redirectUri, state, codeChallenge) => {
+  buildAuthUrl: (config, redirectUri, state, codeChallenge, meta = {}) => {
     const url = new URL(config.authorizeUrl);
     url.search = new URLSearchParams({
       client_id: config.issuedClientId || config.clientId,
+      ...(meta.hostId ? { ext_agent_host_id: meta.hostId } : {}),
+      ...(config.issuedClientId && meta.idTokenHint ? { id_token_hint: meta.idTokenHint } : {}),
       // The hint only applies to a fresh registration; it is ignored once the
       // account already knows this client.
       ...(config.issuedClientId ? {} : { agent_name_hint: CHATGPT_AGENT_NAME }),

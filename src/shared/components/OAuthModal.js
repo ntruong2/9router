@@ -390,6 +390,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
       if (provider === "chatgpt" && codexConnectionId) authorizeUrl.searchParams.set("codexConnectionId", codexConnectionId);
+      if (provider === "chatgpt" && reconnectConnectionId) authorizeUrl.searchParams.set("reconnectConnectionId", reconnectConnectionId);
       if (oauthMeta) {
         Object.entries(oauthMeta).forEach(([k, v]) => { if (v) authorizeUrl.searchParams.set(k, v); });
       }

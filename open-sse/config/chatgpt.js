@@ -12,7 +12,7 @@ export const CHATGPT_PLAN_SCOPE = "chatgpt.tokens.use.direct";
 export const CHATGPT_SCOPES = `openid profile email offline_access resource.invoke ${CHATGPT_PLAN_SCOPE}`;
 export const CHATGPT_CLIENT_ID = "dynamic_agent_client";
 // Display name OpenAI prefills on the consent page for a new registration.
-export const CHATGPT_AGENT_NAME = "ChatGPT";
+export const CHATGPT_AGENT_NAME = "9Router";
 export const CHATGPT_FIXED_PORT = 1456;
 
 export function hasChatGptPlanScope(scopes) {
