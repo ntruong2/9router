@@ -1179,20 +1179,20 @@ export function beginChatGptExchange(session, supplied) {
 }
 
 export function validateChatGptExchange(state, session, tokens) {
-  if (getChatGptSessionStatus(state) !== session) throw new Error("Sign-in cancelled or expired.");
+  if (getChatGptSessionStatus(state) !== session || (session.isCurrent && !session.isCurrent())) throw new Error("Sign-in cancelled or expired.");
   checkImportEmail(session.expectedEmail, tokens.email);
   if (session.subject && session.subject !== tokens.providerSpecificData?.subject) throw new Error("ChatGPT account changed.");
   if (session.expectedEmail && tokens.isActive !== true) throw new Error("ChatGPT plan access was not granted.");
 }
 
-export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail, clientId, subject, hostId }) {
+export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail, clientId, subject, hostId, isCurrent }) {
   if (!state || !codeVerifier || !redirectUri || !nonce) return false;
   const cutoff = Date.now() - CHATGPT_PROXY_TIMEOUT_MS;
   for (const [key, entry] of chatgptPendingExchanges) {
     if (entry.createdAt < cutoff) chatgptPendingExchanges.delete(key);
   }
   chatgptPendingExchanges.set(state, {
-    clientId, subject, hostId,
+    clientId, subject, hostId, isCurrent,
     expectedEmail,
     codeVerifier,
     redirectUri,

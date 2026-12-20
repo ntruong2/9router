@@ -1,0 +1,32 @@
+import { it, expect } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { importQueue, claimImport } from '@/lib/oauth/chatgptImportQueue.js';
+
+it('persists only progress, rejects stale tabs, invalidates resumed attempts and verifies results', () => {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec('CREATE TABLE kv(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))');
+  const db = { get: q => sql.prepare(q).get(), run: (q,p) => sql.prepare(q).run(...p) };
+  const rows = ['a','b'].map(id => ({id, provider:'codex', email:id+'@example.org',accessToken:'secret'}));
+  const run = (action,revision,ids) => importQueue(db,rows,{action,revision,ids});
+  expect(()=>run('create',0,['x'])).toThrow();
+  const first = run('create',0,['a','b']);
+  expect(()=>run('start',0)).toThrow(/changed/);
+  const active = run('start',first.revision);
+  const valid = claimImport(db,'a',active.revision);
+  expect(()=>claimImport(db,'a',active.revision)).toThrow();
+  expect(valid()).toBe(true);
+  expect(()=>run('done',active.revision)).toThrow();
+  expect(importQueue({...db},rows).items[0].status).toBe('waiting');
+  const paused = run('pause',active.revision);
+  expect(valid()).toBe(false);
+  const started = run('start',paused.revision);
+  const failed = run('failed',started.revision);
+  expect(failed.items[0].status).toBe('failed');
+  const retry = run('retry',failed.revision);
+  rows.push({provider:'chatgpt',email:rows[0].email,providerSpecificData:{scopes:['chatgpt.tokens.use.direct']}});
+  expect(run('sync',retry.revision).items[0].status).toBe('done');
+  expect(db.get('SELECT value FROM kv').value).not.toMatch(/secret|example.org/);
+  rows.push({...rows[2]});
+  expect(importQueue(db,rows).options.find(x=>x.id==='a').linked).toBe(true);
+  sql.close();
+});
