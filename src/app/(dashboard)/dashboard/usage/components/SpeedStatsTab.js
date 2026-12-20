@@ -83,9 +83,23 @@ export default function SpeedStatsTab() {
       })
       .then((next) => { setData(next); setError(null); })
       .catch((err) => { if (err.name !== "AbortError") setError(err.message); });
-    load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => { controller.abort(); clearInterval(timer); };
+    let timer;
+    let pending = false;
+    const refresh = async () => {
+      clearTimeout(timer);
+      if (pending || document.hidden || controller.signal.aborted) return;
+      pending = true;
+      await load();
+      pending = false;
+      if (!document.hidden && !controller.signal.aborted) timer = setTimeout(refresh, REFRESH_MS);
+    };
+    refresh();
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [period]);
 
   const overall = data?.overall;

@@ -1,6 +1,8 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import dynamic from "next/dynamic";
+import ConnectionList from "./ConnectionList";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -21,9 +23,8 @@ import ConnectionRow from "./ConnectionRow";
 import AddApiKeyModal from "./AddApiKeyModal";
 import EditCompatibleNodeModal from "./EditCompatibleNodeModal";
 import AddCustomModelModal from "./AddCustomModelModal";
-import BulkImportCodexModal from "./BulkImportCodexModal";
-import { codexImportOptions } from "@/lib/oauth/chatgptCodexImport";
-import BulkImportGrokCliModal from "./BulkImportGrokCliModal";
+const BulkImportCodexModal = dynamic(() => import("./BulkImportCodexModal"));
+const BulkImportGrokCliModal = dynamic(() => import("./BulkImportGrokCliModal"));
 import CustomConfigCard from "./CustomConfigCard";
 import AutoPingScheduleModal from "./AutoPingScheduleModal";
 import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton.js";
@@ -329,7 +330,7 @@ export default function ProviderDetailPage() {
   const fetchConnections = useCallback(async () => {
     try {
       const [connectionsRes, nodesRes, proxyPoolsRes, settingsRes] = await Promise.all([
-        fetch("/api/providers", { cache: "no-store" }),
+        fetch(`/api/providers?provider=${encodeURIComponent(providerId)}`, { cache: "no-store" }),
         fetch("/api/provider-nodes", { cache: "no-store" }),
         fetch("/api/proxy-pools?isActive=true", { cache: "no-store" }),
         fetch("/api/settings", { cache: "no-store" }),
@@ -340,7 +341,7 @@ export default function ProviderDetailPage() {
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
       if (connectionsRes.ok) {
         const filtered = (connectionsData.connections || []).filter(c => c.provider === providerId);
-        if (providerId === "chatgpt") setCodexOptions(codexImportOptions(connectionsData.connections || []));
+        if (providerId === "chatgpt") setCodexOptions(connectionsData.codexOptions || []);
         setConnections(filtered);
       }
       if (proxyPoolsRes.ok) {
@@ -492,8 +493,12 @@ export default function ProviderDetailPage() {
     });
   };
 
+  const initialLoad = useRef(null);
   useEffect(() => {
-    fetchConnections();
+    if (initialLoad.current !== fetchConnections) {
+      initialLoad.current = fetchConnections;
+      fetchConnections();
+    }
     fetchAliases();
     fetchCustomModels();
     fetchDisabledModels();
@@ -981,7 +986,8 @@ export default function ProviderDetailPage() {
     }
   };
 
-  const selectedConnections = connections.filter((conn) => selectedConnectionIds.includes(conn.id));
+  const selectedIds = useMemo(() => new Set(selectedConnectionIds), [selectedConnectionIds]);
+  const selectedConnections = connections.filter((conn) => selectedIds.has(conn.id));
   const allSelected = connections.length > 0 && selectedConnectionIds.length === connections.length;
 
   const toggleSelectConnection = (connectionId) => {
@@ -1077,17 +1083,14 @@ export default function ProviderDetailPage() {
   };
 
 
-  const isSelected = (connectionId) => selectedConnectionIds.includes(connectionId);
-
   const connectionsList = (
-    <div className="flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-      {connections
-        .map((conn, index) => (
+    <ConnectionList connections={connections}>
+      {(conn, index) => (
           <div key={conn.id} className="flex min-w-0 items-stretch">
             <div className="flex shrink-0 items-start pl-1 pt-3 sm:items-center sm:pl-2 sm:pt-0">
               <input
                 type="checkbox"
-                checked={isSelected(conn.id)}
+                checked={selectedIds.has(conn.id)}
                 onChange={() => toggleSelectConnection(conn.id)}
                 className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
               />
@@ -1137,8 +1140,8 @@ export default function ProviderDetailPage() {
               />
             </div>
           </div>
-        ))}
-    </div>
+        )}
+    </ConnectionList>
   );
 
   const activePools = proxyPools.filter((p) => p.isActive === true);
@@ -2048,7 +2051,7 @@ export default function ProviderDetailPage() {
         />
       )}
 
-      {providerId === "codex" && (
+      {providerId === "codex" && showBulkImportCodex && (
         <BulkImportCodexModal
           isOpen={showBulkImportCodex}
           onClose={() => setShowBulkImportCodex(false)}
@@ -2056,7 +2059,7 @@ export default function ProviderDetailPage() {
         />
       )}
 
-      {providerId === "grok-cli" && (
+      {providerId === "grok-cli" && showBulkImportGrokCli && (
         <BulkImportGrokCliModal
           isOpen={showBulkImportGrokCli}
           onClose={() => setShowBulkImportGrokCli(false)}

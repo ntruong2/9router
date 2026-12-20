@@ -278,7 +278,6 @@ export default function ProviderLimits() {
     providerFilteredConnections: 0,
   });
 
-  const intervalRef = useRef(null);
   const tickCountRef = useRef(0);
   // Only the newest connections request may update state: the list is refetched whenever a
   // filter changes, and a slower stale response must not overwrite the current view.
@@ -981,40 +980,16 @@ export default function ProviderLimits() {
 
   // Auto-refresh interval
   useEffect(() => {
-    if (!hasHydratedAutoRefresh || !autoRefresh) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      return;
-    }
-
-    // Main refresh interval
-    intervalRef.current = setInterval(() => {
-      refreshAll();
-    }, REFRESH_INTERVAL_MS);
-
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [autoRefresh, refreshAll, hasHydratedAutoRefresh]);
-
-  // Pause auto-refresh when tab is hidden (Page Visibility API)
-  useEffect(() => {
+    if (!hasHydratedAutoRefresh || !autoRefresh) return;
+    let timer;
     const handleVisibilityChange = () => {
-      if (document.hidden) {
-        if (intervalRef.current) {
-          clearInterval(intervalRef.current);
-          intervalRef.current = null;
-        }
-      } else if (autoRefresh && hasHydratedAutoRefresh) {
-        // Resume auto-refresh when tab becomes visible
-        intervalRef.current = setInterval(() => refreshAll(), REFRESH_INTERVAL_MS);
-      }
+      clearInterval(timer);
+      if (!document.hidden) timer = setInterval(() => refreshAll(), REFRESH_INTERVAL_MS);
     };
-
+    handleVisibilityChange();
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      clearInterval(timer);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [autoRefresh, refreshAll, hasHydratedAutoRefresh]);

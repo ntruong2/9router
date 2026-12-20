@@ -417,7 +417,10 @@ export default function TokenSaverClient() {
   const startLogPolling = useCallback(() => {
     setInstallLog("");
     if (logPollRef.current) clearInterval(logPollRef.current);
+    let pending = false;
     const tick = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
       try {
         const r = await fetch("/api/headroom/extras?log=1", {
           headers: { "Cache-Control": "no-store" },
@@ -425,6 +428,7 @@ export default function TokenSaverClient() {
         const d = await r.json().catch(() => ({}));
         if (typeof d.log === "string") setInstallLog(d.log);
       } catch { /* ignore transient poll errors */ }
+      finally { pending = false; }
     };
     tick();
     logPollRef.current = setInterval(tick, 1500);

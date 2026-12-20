@@ -9,6 +9,7 @@ import {
 import { AI_PROVIDERS, APIKEY_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
+import { codexImportOptions } from "@/lib/oauth/chatgptCodexImport";
 
 export const dynamic = "force-dynamic";
 
@@ -47,14 +48,16 @@ async function normalizeProxyPoolId(proxyPoolId) {
 }
 
 // GET /api/providers - List all connections
-export async function GET() {
+export async function GET(request) {
   try {
-    const connections = await getProviderConnections();
+    const provider = request?.url && new URL(request.url).searchParams.get("provider");
+    const connections = await getProviderConnections(provider ? { provider } : {});
 
     // Build nodeNameMap for compatible providers (id → name)
     let nodeNameMap = {};
     try {
-      const nodes = await getProviderNodes();
+      const needsNames = connections.some(c => !c.name && (isOpenAICompatibleProvider(c.provider) || isAnthropicCompatibleProvider(c.provider)));
+      const nodes = needsNames ? await getProviderNodes() : [];
       for (const node of nodes) {
         if (node.id && node.name) nodeNameMap[node.id] = node.name;
       }
@@ -72,7 +75,12 @@ export async function GET() {
       };
     });
 
-    return NextResponse.json({ connections: safeConnections });
+    const result = { connections: safeConnections };
+    if (provider === "chatgpt") {
+      const codex = await getProviderConnections({ provider: "codex" });
+      result.codexOptions = codexImportOptions([...codex, ...connections]);
+    }
+    return NextResponse.json(result);
   } catch (error) {
     console.log("Error fetching providers:", error);
     return NextResponse.json({ error: "Failed to fetch providers" }, { status: 500 });
