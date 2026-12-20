@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ConnectionList from "./ConnectionList";
+import ChatGptImportModal from "./ChatGptImportModal";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -67,9 +68,7 @@ export default function ProviderDetailPage() {
   const [showAddApiKeyModal, setShowAddApiKeyModal] = useState(false);
   const [addConnectionError, setAddConnectionError] = useState("");
   const [showBulkImportCodex, setShowBulkImportCodex] = useState(false);
-  const [codexOptions, setCodexOptions] = useState([]);
   const [showCodexPicker, setShowCodexPicker] = useState(false);
-  const [codexConnectionId, setCodexConnectionId] = useState(null);
   const [showBulkImportGrokCli, setShowBulkImportGrokCli] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showEditNodeModal, setShowEditNodeModal] = useState(false);
@@ -341,7 +340,6 @@ export default function ProviderDetailPage() {
       const settingsData = settingsRes.ok ? await settingsRes.json() : {};
       if (connectionsRes.ok) {
         const filtered = (connectionsData.connections || []).filter(c => c.provider === providerId);
-        if (providerId === "chatgpt") setCodexOptions(connectionsData.codexOptions || []);
         setConnections(filtered);
       }
       if (proxyPoolsRes.ok) {
@@ -885,7 +883,6 @@ export default function ProviderDetailPage() {
   };
 
   const closeOAuthModal = () => {
-    setCodexConnectionId(null);
     setShowOAuthModal(false);
     setReconnectConnectionId(null);
   };
@@ -1956,37 +1953,13 @@ export default function ProviderDetailPage() {
           provider={providerId}
           providerInfo={providerInfo}
           reconnectConnectionId={reconnectConnectionId}
-          codexConnectionId={providerId === "chatgpt" ? codexConnectionId : null}
           onSuccess={handleOAuthSuccess}
           onClose={closeOAuthModal}
         />
       )}
 
-      {providerId === "chatgpt" && (
-        <Modal isOpen={showCodexPicker} onClose={() => setShowCodexPicker(false)} title="Import from Codex">
-          {codexOptions.length === 0 ? (
-            <p className="text-sm text-text-muted">No Codex accounts with an email found. Connect Codex first or use Add Connection.</p>
-          ) : (
-            <>
-              <p className="mb-4 text-sm text-text-muted">Choose an email to continue with OpenAI. ChatGPT will ask for separate plan access.</p>
-              <div className="max-h-[50vh] space-y-2 overflow-y-auto">
-                {codexOptions.map(account => (
-                  <button key={account.id} type="button" disabled={account.linked}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg border border-black/10 px-3 py-3 text-left text-sm enabled:cursor-pointer enabled:hover:border-primary focus-visible:outline-primary disabled:text-text-muted dark:border-white/10"
-                    onClick={() => {
-                      setShowCodexPicker(false);
-                      setCodexConnectionId(account.id);
-                      openOAuthConnection();
-                    }}>
-                    <span className="min-w-0 break-all">{account.email}</span>
-                    {account.linked ? <span className="shrink-0 text-xs">Connected</span> : <span aria-hidden="true" className="material-symbols-outlined">arrow_forward</span>}
-                  </button>
-                ))}
-              </div>
-              {codexOptions.some(c => c.linked) && <p className="mt-3 text-xs text-text-muted">For connected accounts, use Reconnect in the connection settings.</p>}
-            </>
-          )}
-        </Modal>
+      {providerId === "chatgpt" && showCodexPicker && (
+        <ChatGptImportModal providerInfo={providerInfo} onConnected={fetchConnections} onClose={() => setShowCodexPicker(false)} />
       )}
 
       {/* Xiaomi Desktop: auto-import local credentials modal */}
