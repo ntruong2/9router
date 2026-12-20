@@ -5,7 +5,9 @@ import { handleStreamingResponse } from '../../open-sse/handlers/chatCore/stream
 import { createStreamController } from '../../open-sse/utils/streamHandler.js';
 import { createSSETransformStreamWithLogger } from '../../open-sse/utils/stream.js';
 
-vi.mock('@/lib/usageDb.js', () => ({ saveRequestDetail: async () => {}, appendRequestLog: async () => {} }));
+import { buildOnStreamComplete } from '../../open-sse/handlers/chatCore/streamingHandler.js';
+import { saveRequestDetail } from '@/lib/usageDb.js';
+vi.mock('@/lib/usageDb.js', () => ({ saveRequestDetail: vi.fn(async () => {}), saveRequestUsage: async () => {}, appendRequestLog: async () => {} }));
 await initTranslators();
 
 async function translate(tail) {
@@ -19,6 +21,36 @@ async function translate(tail) {
 }
 
 const complete = 'data: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":2}}}';
+it('recognizes visible text and STOP inside an Antigravity response', async () => {
+  const done = vi.fn();
+  const transform = createSSETransformStreamWithLogger(FORMATS.ANTIGRAVITY, FORMATS.OPENAI, 'antigravity', null,null,'test',null,{},done);
+  const input = {response:{candidates:[{content:{parts:[{text:'ok'}]},finishReason:'STOP'}]}};
+  await new Response(new Response(`data: ${JSON.stringify(input)}\n\n`).body.pipeThrough(transform)).text();
+  expect(done.mock.calls[0][3]).toMatchObject({firstTextAt:expect.any(Number), completed:true});
+});
+it.each(['text','tool','truncated','failed'])('separates stream timings for %s', async kind => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  try {
+    const onSample = vi.fn();
+    const {onStreamComplete} = buildOnStreamComplete({provider:'codex', model:'test', body:{}, requestStartTime:1000, headersAt:1100, onSample});
+    const t = createSSETransformStreamWithLogger(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, 'codex', null,null,'test',null,{},onStreamComplete);
+    const result = new Response(t.readable).text();
+    const writer = t.writable.getWriter();
+    const send = async (at,data) => { clock.mockReturnValue(at); await writer.write(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)); };
+    await send(1200,{type:'response.created',response:{id:'r'}});
+    await send(1300,{type:'response.reasoning_summary_text.delta',delta:'thinking'});
+    if (kind !== 'tool') await send(1500,{type:'response.output_text.delta',delta:'hello'});
+    else await send(1500,{type:'response.function_call_arguments.delta',delta:'{}'});
+    if (kind === 'failed') await send(1600,{type:'response.failed',response:{error:{message:'fixture'}}});
+    else if (kind !== 'truncated') await send(1600,{type:'response.completed',response:{}});
+    await writer.close();
+    await result;
+    const {latency} = saveRequestDetail.mock.calls.at(-1)[0];
+    expect(latency).toMatchObject({headers:100,firstByte:200,firstText:kind==='tool'?null:500,ttft:kind==='tool'?200:500});
+    if (kind==='text') expect(onSample).toHaveBeenCalledWith(500);
+    else expect(onSample).not.toHaveBeenCalled();
+  } finally { clock.mockRestore(); }
+});
 it('accounts for usage before a client can close on DONE without waiting for EOF', async () => {
   const onComplete = vi.fn();
   const transform = createSSETransformStreamWithLogger(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI,

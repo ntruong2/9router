@@ -89,6 +89,20 @@ export function createSSEStream(options = {}) {
   let accumulatedContent = "";
   let accumulatedThinking = "";
   let ttftAt = null;
+  let firstTextAt = null;
+  let completed = false;
+  let failed = false;
+  const observe = (chunk, event = chunk?.type) => {
+    if (!chunk) return;
+    const candidate = (chunk.response ?? chunk).candidates?.[0];
+    if (chunk.error || event === 'error' || event === 'response.failed' || event === 'response.incomplete') failed = true;
+    if (event === 'response.completed' || event === 'response.done' || event === CLAUDE_MESSAGE_STOP ||
+        chunk.choices?.[0]?.finish_reason === 'stop' || candidate?.finishReason === 'STOP') completed = true;
+    if (firstTextAt !== null) return;
+    const text = event === 'response.output_text.delta' ? chunk.delta :
+      chunk.choices?.[0]?.delta?.content ?? chunk.delta?.text ?? candidate?.content?.parts?.find?.(p => !p?.thought && p?.text)?.text;
+    if (typeof text === 'string' && text.length) firstTextAt = Date.now();
+  };
   let sseLineCount = 0;
   let sseEmittedCount = 0;
   const eventTypeCounts = {};
@@ -143,7 +157,7 @@ export function createSSEStream(options = {}) {
       onStreamComplete({
         content: accumulatedContent,
         thinking: accumulatedThinking
-      }, finalUsage, ttftAt);
+      }, finalUsage, ttftAt, { firstTextAt, completed: completed && !failed });
     }
   };
 
@@ -201,6 +215,7 @@ export function createSSEStream(options = {}) {
           if (trimmed.startsWith("data:") && trimmed.slice(5).trim() !== "[DONE]") {
             try {
               let parsed = JSON.parse(trimmed.slice(5).trim());
+              observe(parsed);
 
               const idFixed = fixInvalidId(parsed);
 
@@ -347,6 +362,7 @@ export function createSSEStream(options = {}) {
           ? getOpenAIResponsesEventName(currentOpenAIResponsesEvent, parsed)
           : null;
 
+        observe(parsed, openAIResponsesEventName || parsed.type);
         if (isOpenAIResponsesStream && isOpenAIResponsesTerminalEvent(openAIResponsesEventName, parsed)) {
           openAIResponsesTerminalSeen = true;
         }
@@ -545,6 +561,7 @@ export function createSSEStream(options = {}) {
           // counts — so it has to go through.
           const isDoneSentinel = parsed?.done && targetFormat !== FORMATS.OLLAMA;
           if (parsed && !isDoneSentinel) {
+            observe(parsed, parsed.type || currentOpenAIResponsesEvent);
             // Same accumulation the transform loop does, so finalizeStream() can
             // log a tail chunk's tokens instead of falling back to null.
             const extracted = extractUsage(parsed);

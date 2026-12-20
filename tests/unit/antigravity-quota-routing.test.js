@@ -73,6 +73,38 @@ it.each(['codex', 'claude'])('reads a 500-account %s pool once for selection and
   expect(mocks.getSettings).not.toHaveBeenCalled();
 });
 
+it('only breaks chat ties with three recent samples for the same model', async () => {
+  const { recordLatency } = await import('@/shared/services/streamLatency.js');
+  const rows = ['slow','fast'].map(id => ({id,provider:'codex',isActive:true,priority:1}));
+  mocks.getProviderConnections.mockResolvedValue(rows);
+  const pick = async (settings={}, options={}) => {
+    const c = await getProviderCredentials('codex',null,'timed',{reserveChatSlot:true,settings,...options});
+    c.releaseChatSlot();
+    return c.connectionId;
+  };
+  const sample = () => {
+    recordLatency('codex','timed','slow',1200);
+    recordLatency('codex','timed','fast',200);
+  };
+  sample(); sample();
+  expect(await pick()).toBe('slow');
+  sample();
+  expect(await pick()).toBe('fast');
+  expect(await pick({}, {requestedModel:'timed[1m]'})).toBe('slow');
+  expect(await pick({}, {preferredConnectionId:'slow'})).toBe('slow');
+  const held = await getProviderCredentials('codex',null,'timed',{reserveChatSlot:true,settings:{}});
+  try { expect(await pick()).toBe('slow'); } finally { held.releaseChatSlot(); }
+  rows[1].priority=2;
+  expect(await pick()).toBe('slow');
+  rows[1].priority=1;
+  rows[0].smartQuotaSnapshot={fetchedAt:new Date().toISOString(),quotas:[{key:'weekly',remainingPercentage:90}]};
+  expect(await pick({smartQuotaUse:true})).toBe('slow');
+  delete rows[0].smartQuotaSnapshot;
+  expect(await pick({fallbackStrategy:'round-robin'})).toBe('slow');
+  const clock = vi.spyOn(Date,'now').mockReturnValue(Date.now()+901000);
+  try { sample(); expect(await pick()).toBe('slow'); } finally { clock.mockRestore(); }
+});
+
 describe("Antigravity quota-aware routing", () => {
   it.each([
     ["45", null, "Rate limited", 45],

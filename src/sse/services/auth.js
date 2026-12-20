@@ -9,6 +9,7 @@ import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import { recoverClaudeRateLimitLocks, isClaudeUsageAvailable } from "./claudeQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
+import { breakLatencyTie, recordLatency } from "@/shared/services/streamLatency.js";
 import { getPaidFallbackDecision } from "@/shared/services/fallbackPolicy.js";
 import { createSessionPinState, getPinnedConnectionId, pinConnection, clearSessionPin, isSessionPinEnabled, leastSharedConnections } from "@/shared/services/sessionAccountPin.js";
 import { getConnectionQuotaHealth, getRecommendedConnection, isDepletedUntilReset, matchQuotaRows } from "@/shared/services/smartQuota.js";
@@ -295,6 +296,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       }
     }
     let decision;
+    let peers = availableConnections;
     if (balanceImageLoad) {
       decision = { selected: availableConnections[0], reason: "image-load-balanced" };
     } else if (preferred) {
@@ -302,13 +304,16 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     } else if (sessionPinEnabled) {
       const candidates = balanceLoad ? selectLeastLoadedConnections(sessionLoad, availableConnections) : availableConnections;
       const leastShared = pinned ? [] : leastSharedConnections(sessionPins, providerId, candidates, now);
+      peers = leastShared;
       const recommended = settings.smartQuotaUse === true
         ? getRecommendedConnection(leastShared, now, model, providerId) : null;
       decision = { selected: pinned || recommended || leastShared[0], reason: pinned ? "session-pinned" : "session-assigned" };
     } else {
       decision = selectQuotaAccount(availableConnections, providerId, model, settings);
     }
-    const connection = decision.selected;
+    const connection = chatRequest && !preferred && !pinned && !balanceImageLoad && decision.reason !== 'round-robin'
+      ? breakLatencyTie(decision.selected, peers, providerId, model, requestedModel, sessionLoad.active, now)
+      : decision.selected;
     if (decision.nextUseCount !== undefined) {
       await updateProviderConnection(connection.id, {
         lastUsedAt: new Date().toISOString(),
@@ -328,6 +333,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     return {
       releaseChatSlot,
+      onStreamLatency: chatRequest ? ms => recordLatency(providerId, requestedModel, connection.id, ms) : undefined,
       releaseImageSlot,
       authType: connection.authType,
       apiKey: connection.apiKey,

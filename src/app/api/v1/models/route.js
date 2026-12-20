@@ -71,8 +71,11 @@ function comboSeatCapabilities(seat) {
 // models and API-key filtering still run for every request.
 let publicCatalog;
 let catalogPending;
+let retryCatalogAt = 0;
 async function getOpenCodeCatalog() {
-  if (publicCatalog?.expires > Date.now()) return publicCatalog.data;
+  const now = Date.now();
+  const stale = publicCatalog?.until > now ? publicCatalog.data : null;
+  if (stale && (publicCatalog.expires > now || retryCatalogAt > now)) return stale;
   if (!catalogPending) {
     catalogPending = fetch("https://opencode.ai/zen/v1/models", {
       headers: { "x-opencode-client": "desktop" },
@@ -86,12 +89,16 @@ async function getOpenCodeCatalog() {
       const data = await res.json();
       const rows = Array.isArray(data?.models) ? data.models : data?.data;
       if (Array.isArray(rows) && rows.some(m => typeof (m?.id || m?.name) === "string")) {
-        publicCatalog = { data, expires: Date.now() + 60_000 };
+        const fetched = Date.now();
+        publicCatalog = { data, expires: fetched + 60_000, until: fetched + 300_000 };
       }
       return data;
-    }).finally(() => { catalogPending = null; });
+    }).catch(() => null).finally(() => {
+      retryCatalogAt = Date.now() + 5000;
+      catalogPending = null;
+    });
   }
-  return catalogPending;
+  return stale ?? catalogPending;
 }
 
 // Per-provider live model resolvers. Each receives a connection record and

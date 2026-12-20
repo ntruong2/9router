@@ -430,7 +430,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return errorResponse(499, "Request aborted");
     }
     // Time before the selected attempt includes any previous fallback attempts.
-    const timing = { route: performance.now() - routing.routeStart };
+    const timing = { route: performance.now() - routing.routeStart, onSample: credentials.onStreamLatency };
     const result = await handleChatCore({
       timing,
       clientSignal: request?.signal,

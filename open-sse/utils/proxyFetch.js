@@ -308,6 +308,9 @@ async function getOrCreateDirectAgent(key, insecure, keepAliveTimeout, keepAlive
   const cached = directDispatchers.get(key);
   if (cached) return cached;
   const { Agent } = await import("undici");
+  // A concurrent first request may have populated the pool during import.
+  const existing = directDispatchers.get(key);
+  if (existing) return existing;
   evictOldest(directDispatchers);
   const agent = new Agent({
     connect: buildConnectOptions(insecure),

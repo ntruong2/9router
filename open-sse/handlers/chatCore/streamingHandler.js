@@ -126,14 +126,17 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 /**
  * Build onStreamComplete callback for streaming usage tracking.
  */
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, headersAt, onSample, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-  const onStreamComplete = (contentObj, usage, ttftAt) => {
+  const onStreamComplete = (contentObj, usage, firstByteAt, { firstTextAt, completed } = {}) => {
+    const elapsed = at => at == null ? null : Math.max(0, at - requestStartTime);
     const latency = {
-      ttft: ttftAt ? ttftAt - requestStartTime : Date.now() - requestStartTime,
+      headers: elapsed(headersAt), firstByte: elapsed(firstByteAt), firstText: elapsed(firstTextAt),
+      ttft: elapsed(firstTextAt ?? firstByteAt ?? Date.now()),
       total: Date.now() - requestStartTime
     };
+    if (completed && latency.firstText != null) onSample?.(latency.firstText);
     const safeContent = contentObj?.content || "[Empty streaming response]";
     const safeThinking = contentObj?.thinking || null;
 

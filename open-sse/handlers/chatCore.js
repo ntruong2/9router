@@ -412,6 +412,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     ? AbortSignal.any([clientSignal, streamController.signal])
     : streamController.signal;
   let providerResponse, providerUrl, providerHeaders, finalBody;
+  let headersAt;
   // Most executors return their registry format. Cursor AgentService is an
   // exception: it is decoded by the executor into OpenAI-compatible output.
   let providerResponseFormat = targetFormat;
@@ -439,6 +440,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
       providerOverrides,
     });
     providerResponse = result.response;
+    headersAt = Date.now();
     providerUrl = result.url;
     providerHeaders = result.headers;
     finalBody = result.transformedBody;
@@ -510,6 +512,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
           });
           if (retryResult.response.ok) {
             providerResponse = retryResult.response;
+            headersAt = Date.now();
             providerUrl = retryResult.url;
             providerResponseFormat = retryResult.responseFormat || targetFormat;
           }
@@ -568,7 +571,7 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   }
 
   // Streaming response
-  const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
+  const { onStreamComplete, streamDetailId } = buildOnStreamComplete({ ...sharedCtx, headersAt, onSample: timing?.onSample });
   try {
     return await handleStreamingResponse({
       ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent,

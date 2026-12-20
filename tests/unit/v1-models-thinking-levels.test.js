@@ -33,8 +33,16 @@ it('shares only successful public OpenCode discovery, rechecking local settings 
     expect(await list()).not.toContain('oc/fixture-free');
     db.getProviderConnections.mockResolvedValue([conn]);
     vi.advanceTimersByTime(61000);
-    await list();
+    let finish;
+    fetchModels.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const stale = await Promise.all([list(),list()]);
+    expect(stale[0]).toContain('oc/fixture-free');
     expect(fetchModels).toHaveBeenCalledTimes(3);
+    finish(new Response(null,{status:503}));
+    await vi.advanceTimersByTimeAsync(300000);
+    fetchModels.mockResolvedValueOnce(Response.json({data:[{id:'new-free'}]}));
+    expect(await list()).toContain('oc/new-free');
+    expect(fetchModels).toHaveBeenCalledTimes(4);
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
 });
 
