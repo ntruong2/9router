@@ -115,6 +115,7 @@ async function getConnectionMapCached() {
     const map = {};
     for (const c of all) map[c.id] = c.name || c.email || c.id;
     connCache.map = map;
+    connCache.emails = Object.fromEntries(all.filter(c=>c.email).map(c=>[c.id,c.email]));
     connCache.ts = Date.now();
   } catch {}
   return connCache.map;
@@ -299,6 +300,7 @@ export async function getSpeedRows(period = "24h", limit = 20_000) {
   );
   const accountNames = await getConnectionMapCached();
   return {
+    accountEmails: connCache.emails ?? {},
     rows: rows.map((r) => ({ ...r, tokens: parseJson(r.tokens, {}) || {}, meta: parseJson(r.meta, {}) || {} })),
     accountNames,
   };

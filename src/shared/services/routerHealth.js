@@ -103,7 +103,7 @@ export function healthRows(connections,settings,active,now=Date.now()) {
     if (!c || c.provider!==provider || now-attempts.get(k).at(-1).now>=900000) continue;
     const cap=accountLimit(settings,provider,id,now);
     const estimates=matchQuotaRows(c.smartQuotaSnapshot,model,provider).map(q=>c.quotaEst?.[q.key]).filter(t=>t>now);
-    rows.push({account:c.name||c.email||id.slice(0,8),provider,model,score:reliability(c,model,now),
+    rows.push({connectionId:id,email:c.email,account:c.name||c.email||id.slice(0,8),provider,model,score:reliability(c,model,now),
       active:active.get(id)||0,limit:Number.isFinite(cap)?cap:null,minutes:estimates.length?Math.ceil((Math.min(...estimates)-now)/60000):null});
   }
   return rows.reverse().slice(0,100);

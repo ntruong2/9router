@@ -28,8 +28,9 @@ function speedStats(period) {
   const previous = cache.get(period);
   if (previous && previous.expires > Date.now()) return previous.result;
   const entry = { expires: Infinity };
-  entry.result = getSpeedRows(period).then(async ({ rows, accountNames }) => {
+  entry.result = getSpeedRows(period).then(async ({ rows, accountNames, accountEmails = {} }) => {
     const stats = buildSpeedStats(rows, { accountNames });
+    for (const row of stats.byAccount) row.email = accountEmails[row.connectionId];
     const pool = await readPools();
     stats.pools = pool?.pools ?? null;
     stats.health = healthRows(pool?.accounts || [],await getSettings(),globalThis[Symbol.for('9router.sessionLoad')]?.active || new Map());

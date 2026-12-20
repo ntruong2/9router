@@ -68,8 +68,8 @@
 }
 .quota-toolbar .qt-short, .quota-toolbar .qt-settings { display: none; }
 @container (max-width: 590px) {
-  .quota-toolbar .qt-layout { --qt-height: 33px; display: grid; grid-template-columns: minmax(0,1fr) minmax(160px,1fr); gap: 4px; }
-  .quota-toolbar .qt-settings { display: flex; align-items: center; grid-column: 1/-1; gap: 6px; padding: 0 8px; min-height: 34px; }
+  .quota-toolbar .qt-layout { --qt-height: 40px; display: grid; grid-template-columns: minmax(0,1fr) minmax(172px,1fr); gap: 4px; }
+  .quota-toolbar .qt-settings { display: flex; align-items: center; grid-column: 1/-1; gap: 6px; padding: 0 8px; min-height: 40px; }
   .quota-toolbar .qt-settings > :last-child { margin-left: auto; }
   .quota-toolbar .qt-settings > span:nth-child(3):last-child { margin-left: 0; }
   .quota-toolbar .qt-layout[data-expanded=false] :is(.qt-limits,.qt-toggles) { display: none; }
@@ -77,7 +77,7 @@
   .quota-toolbar .qt-filters > :first-child { grid-column: 1; grid-row: 1; }
   .quota-toolbar .qt-filters > :nth-child(2) { grid-column: 2; grid-row: 1; }
   .quota-toolbar .qt-filters > :nth-child(3) { grid-column: 1; grid-row: 2; }
-  .quota-toolbar .qt-filters .qt-clear { grid-column: 2; grid-row: 2; justify-self: start; width: 33px; padding: 0; }
+  .quota-toolbar .qt-filters .qt-clear { grid-column: 2; grid-row: 2; justify-self: start; width: 38px; padding: 0; }
   .quota-toolbar .qt-limits, .quota-toolbar .qt-toggles { grid-column: 1/-1; gap: 4px; }
   .quota-toolbar .qt-layout .qt-limits:empty { display: none; }
   .quota-toolbar .qt-filters label, .quota-toolbar .qt-long {
@@ -92,8 +92,8 @@
   .quota-toolbar .qt-toggles button { grid-column: span 4; padding-inline: 2px; }
   .quota-toolbar .qt-toggles button:nth-child(-n+4) { grid-column: span 3; }
   .quota-toolbar .qt-toggles button:nth-child(-n+4) .material-symbols-outlined { display: none; }
-  .quota-toolbar .qt-utilities { grid-column: 2; grid-row: 2; width: auto; margin-left: 34px; justify-content: flex-end; gap: 3px; }
-  .quota-toolbar .qt-utilities > button:first-child { padding-inline: 2px; min-width: 54px; gap: 2px; }
+  .quota-toolbar .qt-utilities { grid-column: 2; grid-row: 2; width: auto; margin-left: 40px; justify-content: flex-end; gap: 3px; }
+  .quota-toolbar .qt-utilities > button:first-child { padding-inline: 1px; width: 46px; gap: 2px; }
   .quota-toolbar .qt-filters select { min-width: 0; max-width: 100%; }
 }
 @container (max-width: 340px) {
@@ -102,12 +102,12 @@
   .quota-toolbar .qt-filters button.qt-control img { display: none; }
   .quota-toolbar .qt-toggles button:nth-child(n+5) .material-symbols-outlined { display: none; }
 }
-@container (max-width: 285px) {
-  .quota-toolbar .qt-layout { grid-template-columns: minmax(0,1fr) 140px; }
-  .quota-toolbar .qt-utilities { margin-left: 32px; gap: 2px; }
+@container (max-width: 305px) {
+  .quota-toolbar .qt-layout { --qt-height: 36px; grid-template-columns: minmax(0,1fr) 152px; }
+  .quota-toolbar .qt-utilities { margin-left: 37px; gap: 2px; }
   .quota-toolbar .qt-utilities > button:first-child { min-width: 0; width: 38px; padding: 0; }
   .quota-toolbar .qt-utilities > button:first-child .material-symbols-outlined { display: none; }
-  .quota-toolbar .qt-filters .qt-clear { width: 31px; }
+  .quota-toolbar .qt-filters .qt-clear { width: 36px; }
   .quota-toolbar .qt-filters .qt-control { font-size: 11px; }
   .quota-toolbar .qt-toggles button { font-size: 11px; }
   .quota-toolbar .qt-limits input { width: 26px; font-size: 13px; }
