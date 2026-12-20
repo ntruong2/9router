@@ -2,6 +2,13 @@ services:
   9router:
     image: decolua/9router:latest
     container_name: 9router
+    stop_grace_period: 130s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:20128/api/health',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 45s
+      retries: 3
     restart: always
     ports:
       - "20128:20128"

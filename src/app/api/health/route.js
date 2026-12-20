@@ -7,7 +7,8 @@ const CORS_HEADERS = {
 };
 
 export async function GET() {
-  return NextResponse.json({ ok: true }, { headers: CORS_HEADERS });
+  const ok = !globalThis[Symbol.for('9router.httpState')]?.draining;
+  return NextResponse.json({ ok }, { status:ok?200:503, headers:{...CORS_HEADERS,'Cache-Control':'no-store'} });
 }
 
 export async function OPTIONS() {

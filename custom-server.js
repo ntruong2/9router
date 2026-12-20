@@ -15,6 +15,40 @@ process.env.NINEROUTER_PEER_TOKEN = PEER_TOKEN;
 
 let backgroundRefreshStarted = false;
 
+// Next production owns server.close() on SIGTERM. Keep the same deadline for
+// upgraded sockets (including h2c) which closeAllConnections() doesn't cover.
+function trackServer(server, signals = process) {
+  const state = { connections: 0, draining: false };
+  const sockets = new Set();
+  let timer;
+  server.on('connection', socket => {
+    sockets.add(socket);
+    state.connections = sockets.size;
+    socket.once('close', () => {
+      sockets.delete(socket);
+      state.connections = sockets.size;
+      if (!sockets.size) clearTimeout(timer);
+    });
+  });
+  const drain = () => {
+    if (state.draining) return;
+    state.draining = true;
+    timer = setTimeout(() => {
+      for (const socket of sockets) socket.destroy();
+    }, 120000);
+    timer.unref();
+  };
+  signals.prependOnceListener('SIGTERM', drain);
+  signals.prependOnceListener('SIGINT', drain);
+  server.once('close', () => {
+    signals.off('SIGTERM', drain);
+    signals.off('SIGINT', drain);
+    if (!sockets.size) clearTimeout(timer);
+  });
+  return state;
+}
+module.exports.trackServer = trackServer;
+
 function startBackgroundTokenRefreshFromCustomServer() {
   if (backgroundRefreshStarted) return;
   backgroundRefreshStarted = true;
@@ -74,6 +108,7 @@ http.createServer = (...args) => {
   };
   const server = origCreate(...rest, wrapped);
   server.once("listening", () => {
+    globalThis[Symbol.for('9router.httpState')] ??= trackServer(server);
     startBackgroundTokenRefreshFromCustomServer();
   });
   const origEmit = server.emit;
