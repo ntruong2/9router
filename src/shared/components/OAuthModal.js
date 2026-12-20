@@ -35,7 +35,7 @@ const PASTE_TOKEN_PROVIDERS = {
  * - Localhost: Auto callback via popup message
  * - Remote: Manual paste callback URL
  */
-export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId }) {
+export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId, codexConnectionId }) {
   const [step, setStep] = useState("waiting"); // waiting | input | success | error
   const [authData, setAuthData] = useState(null);
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -387,6 +387,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       // Build authorize URL first to get codeVerifier/state for codex server-side mode
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
+      if (provider === "chatgpt" && codexConnectionId) authorizeUrl.searchParams.set("codexConnectionId", codexConnectionId);
       if (oauthMeta) {
         Object.entries(oauthMeta).forEach(([k, v]) => { if (v) authorizeUrl.searchParams.set(k, v); });
       }
@@ -442,6 +443,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (provider === "chatgpt") {
         try {
           const proxyUrl = new URL(`/api/oauth/chatgpt/start-proxy`, window.location.origin);
+          if (codexConnectionId) proxyUrl.searchParams.set("codexConnectionId", codexConnectionId);
           proxyUrl.searchParams.set("state", data.state);
           proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
           proxyUrl.searchParams.set("redirect_uri", redirectUri);
@@ -730,6 +732,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
 
       const input = callbackUrl.trim();
+      if (codexConnectionId && (!input.includes("://") || !authData?.state || new URL(input).searchParams.get("state") !== authData.state)) {
+        throw new Error("Paste the full callback URL from this ChatGPT sign-in.");
+      }
 
       // ChatGPT (SIWC): the callback carries the issued client_id the token
       // exchange must reuse; the server-side proxy normally consumes this.
