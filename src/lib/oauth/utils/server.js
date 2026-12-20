@@ -1271,6 +1271,7 @@ export function startChatGptProxy() {
           state,
           { clientId, nonce: session.nonce }
         );
+        if (session.expectedEmail && getChatGptSessionStatus(state) !== session) throw new Error("Import cancelled.");
         checkImportEmail(session.expectedEmail, tokenData.email);
         const expiresAt = tokenData.expiresIn
           ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()

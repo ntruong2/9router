@@ -36,6 +36,15 @@ it.each(["cx2", "plan", "missing"])("rejects linked or invalid source %s", async
   expect((await get("authorize", id)).status).toBe(400);
 });
 
+it("rejects a callback pasted after cancelling import", async () => {
+  await get("authorize", "cx1");
+  await get("stop-proxy");
+  exchangeTokens.mockResolvedValue({ email: "one@example.org" });
+  const result = await POST({ json: async () => ({ code: "abc", state: "test" }) }, context("exchange"));
+  expect(result.status).toBe(400);
+  expect(exchangeTokens).not.toHaveBeenCalled();
+});
+
 for (const mode of ["automatic", "manual"]) {
   it.each([["other@example.org", false], [undefined, false], ["ONE@example.org", true]])(
     `${mode} checks returned identity %s before saving`, async (email, allowed) => {

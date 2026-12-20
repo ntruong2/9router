@@ -202,7 +202,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     const flow = flowRef.current;
     if (flow.proxyStarted && !flow.stopSent && flow.proxyProvider) {
       flow.stopSent = true;
-      fetch(`/api/oauth/${flow.proxyProvider}/stop-proxy`).catch(() => {});
+      const query = flow.importState ? `?state=${encodeURIComponent(flow.importState)}` : "";
+      fetch(`/api/oauth/${flow.proxyProvider}/stop-proxy${query}`, { keepalive: true }).catch(() => {});
     }
   }, []);
 
@@ -276,6 +277,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   // an identity that re-triggers effects on every parent re-render).
   const startOAuthFlow = async () => {
     if (!provider) return;
+    const flow = flowRef.current;
     try {
       setError(null);
 
@@ -394,6 +396,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const res = await fetch(authorizeUrl.toString());
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
+      if (codexConnectionId) {
+        if (flow !== flowRef.current || !isOpenRef.current) {
+          fetch(`/api/oauth/chatgpt/stop-proxy?state=${encodeURIComponent(data.state)}`).catch(() => {});
+          return;
+        }
+        Object.assign(flow, { importState: data.state, proxyProvider: provider, proxyStarted: true, stopSent: false });
+      }
 
       // Codex: start proxy with server-side session (auto-exchange) + fallback to channels
       let codexProxyActive = false;
@@ -452,6 +461,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           const proxyRes = await fetch(proxyUrl.toString());
           const proxyData = await proxyRes.json();
           chatgptServerSide = !!proxyData.serverSide;
+          if (codexConnectionId && (flow !== flowRef.current || flow.stopSent)) return;
           if (!chatgptServerSide) {
             // A listener without a registered session can never complete; free the port.
             fetch("/api/oauth/chatgpt/stop-proxy").catch(() => {});

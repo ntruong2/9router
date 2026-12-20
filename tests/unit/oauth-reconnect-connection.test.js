@@ -47,7 +47,9 @@ beforeAll(async () => {
   ({ POST } = await import("../../src/app/api/oauth/[provider]/[action]/route.js"));
 });
 
-afterAll(() => {
+afterAll(async () => {
+  // Windows keeps the temporary SQLite file locked until the adapter closes.
+  if (db) (await (await import("@/lib/db/driver.js")).getAdapter()).close();
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;

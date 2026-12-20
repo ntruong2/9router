@@ -321,7 +321,11 @@ export async function GET(request, { params }) {
       else if (provider === "zed") stopZedProxy();
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "codex") stopCodexProxy();
-      else if (provider === "chatgpt") stopChatGptProxy();
+      else if (provider === "chatgpt") {
+        const state = searchParams.get("state");
+        if (state) clearChatGptSession(state);
+        stopChatGptProxy();
+      }
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
       else if (provider === "google-ai-plan") stopGoogleAiPlanProxy();
       else return NextResponse.json({ error: "Proxy only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo/google-ai-plan" }, { status: 400 });
@@ -611,6 +615,7 @@ export async function POST(request, { params }) {
           nonce: session.nonce,
         });
         try {
+          if (session.expectedEmail && getChatGptSessionStatus(state) !== session) throw new Error("Import cancelled.");
           checkImportEmail(session.expectedEmail, tokenData.email);
         } catch (error) {
           return NextResponse.json({ error: error.message }, { status: 400 });
