@@ -9,6 +9,7 @@ import {
 } from "@/lib/oauth/providers";
 import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/models";
 import { getProviderConnections } from "@/lib/localDb";
+import { checkImportEmail, codexImportOptions } from "@/lib/oauth/chatgptCodexImport";
 import { requestLease, requestStatus, resolveLeaseEndpoint, resolveMcodeDataDir, AuthLeaseError } from "open-sse/services/minimaxCodeLease.js";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
 import {
@@ -187,6 +188,20 @@ export async function GET(request, { params }) {
         if (known) meta.clientId = known;
       }
       const authData = await generateAuthData(provider, redirectUri, Object.keys(meta).length ? meta : undefined);
+      if (provider === "chatgpt" && searchParams.has("codexConnectionId")) {
+        const [codex, plans] = await Promise.all(["codex", "chatgpt"].map(provider => getProviderConnections({ provider })));
+        const source = codexImportOptions([...codex, ...plans]).find(c => c.id === meta.codexConnectionId);
+        if (!source || source.linked) {
+          return NextResponse.json({ error: source ? "Already connected. Use Reconnect." : "Select a Codex account with an email." }, { status: 400 });
+        }
+        const url = new URL(authData.authUrl);
+        url.searchParams.set("login_hint", source.email);
+        authData.authUrl = url.toString();
+        // Bind the identity to the generated state before the browser opens OpenAI.
+        if (!registerChatGptSession({ ...authData, redirectUri, expectedEmail: source.email })) {
+          return NextResponse.json({ error: "Could not prepare ChatGPT sign-in." }, { status: 500 });
+        }
+      }
       return NextResponse.json(authData);
     }
 
@@ -212,10 +227,14 @@ export async function GET(request, { params }) {
         return NextResponse.json(result);
       }
       if (provider === "chatgpt") {
+        const session = getChatGptSessionStatus(searchParams.get("state"));
+        if (searchParams.has("codexConnectionId") && !session?.expectedEmail) {
+          return NextResponse.json({ success: false, reason: "Import session expired. Start again." }, { status: 400 });
+        }
         const result = await startChatGptProxy();
         let serverSide = false;
         if (result.success) {
-          serverSide = registerChatGptSession({
+          serverSide = !!session?.expectedEmail || registerChatGptSession({
             state: searchParams.get("state"),
             codeVerifier: searchParams.get("code_verifier"),
             redirectUri: searchParams.get("redirect_uri"),
@@ -567,7 +586,7 @@ export async function POST(request, { params }) {
       // it, so its verifier and nonce come from the server-side session — never
       // from the page that happens to submit the paste. A pasted raw token
       // (eyJ…) skips this and falls through to the access-token path below.
-      if (provider === "chatgpt" && !(typeof code === "string" && code.startsWith("eyJ") && code.includes("."))) {
+      if (provider === "chatgpt" && (getChatGptSessionStatus(state)?.expectedEmail || !(typeof code === "string" && code.startsWith("eyJ") && code.includes(".")))) {
         const session = state ? getChatGptSessionStatus(state) : null;
         if (!session) {
           return NextResponse.json(
@@ -591,13 +610,18 @@ export async function POST(request, { params }) {
           clientId: meta?.clientId || getChatGptClientId() || undefined,
           nonce: session.nonce,
         });
+        try {
+          checkImportEmail(session.expectedEmail, tokenData.email);
+        } catch (error) {
+          return NextResponse.json({ error: error.message }, { status: 400 });
+        }
         const connection = await saveOAuthConnection(provider, {
           provider,
           authType: "oauth",
           ...tokenData,
           expiresAt: tokenData.expiresIn ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString() : null,
           testStatus: tokenData.isActive === false ? "unavailable" : "active",
-        }, reconnectConnectionId);
+        }, session.expectedEmail ? null : reconnectConnectionId);
         session.status = "done";
         session.connectionId = connection.id;
         session.email = connection.email;

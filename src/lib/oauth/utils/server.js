@@ -2,6 +2,7 @@ import http from "http";
 import { URL } from "url";
 import { CODEX_CONFIG, TRAE_CONFIG, WINDSURF_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 import { CHATGPT_FIXED_PORT } from "open-sse/config/chatgpt.js";
+import { checkImportEmail } from "../chatgptCodexImport.js";
 
 // Loopback origin guard for local callback proxies.
 // Legit OAuth redirects are top-level navigations (no `Origin` header); a cross-site
@@ -1181,13 +1182,14 @@ export function getChatGptClientId() {
   return chatgptIssuedClientId;
 }
 
-export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId }) {
+export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail }) {
   if (!state || !codeVerifier || !redirectUri || !nonce) return false;
   const cutoff = Date.now() - CHATGPT_PROXY_TIMEOUT_MS;
   for (const [key, entry] of chatgptPendingExchanges) {
     if (entry.createdAt < cutoff) chatgptPendingExchanges.delete(key);
   }
   chatgptPendingExchanges.set(state, {
+    expectedEmail,
     codeVerifier,
     redirectUri,
     nonce,
@@ -1269,6 +1271,7 @@ export function startChatGptProxy() {
           state,
           { clientId, nonce: session.nonce }
         );
+        checkImportEmail(session.expectedEmail, tokenData.email);
         const expiresAt = tokenData.expiresIn
           ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
           : null;
@@ -1319,6 +1322,7 @@ export function startChatGptProxy() {
             // Keep the original state so the modal keeps polling the attempt it
             // started; only the verifier and nonce are renewed.
             const authUrl = new URL(next.authUrl);
+            if (session.expectedEmail) authUrl.searchParams.set("login_hint", session.expectedEmail);
             authUrl.searchParams.set("state", state);
             session.codeVerifier = next.codeVerifier;
             session.nonce = next.nonce;
