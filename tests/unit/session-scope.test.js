@@ -95,6 +95,20 @@ it('keeps the original cancellation signal and compact flag through the Response
   expect(attempt.clientSignal).toBe(request.signal);
 });
 
+it('keeps OpenCode identity across compact, reconnect and agent changes',async()=>{
+  for (const agent of ['compact','build','plan']) {
+    getProviderCredentials.mockResolvedValueOnce({connectionId:'a'});
+    handleChatCore.mockResolvedValueOnce({success:true,response:new Response('ok')});
+    const isCompact=agent==='compact';
+    const request=new Request('http://localhost/v1/'+(isCompact?'responses/compact':'chat/completions'),{
+      method:'POST', headers:{'x-opencode-session':'ses_fixed','x-client-request-id':agent},
+      body:JSON.stringify({model:'codex/test',...(isCompact?{input:'old'}:{messages:[{role:'system',content:agent}]})}),
+    });
+    await (isCompact?compact(request):handleChat(request));
+    expect(getProviderCredentials.mock.calls.at(-1)[3]).toMatchObject({sessionId:'ses_fixed',openCodeSession:true,stableSession:true});
+  }
+});
+
 it('returns a client error for malformed compact input', async () => {
   const response = await compact(new Request('http://localhost/v1/responses/compact', { method: 'POST', body: '{' }));
   expect(response.status).toBe(400);

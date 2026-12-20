@@ -17,13 +17,23 @@ beforeAll(async () => {
   await sqliteDb.initDb();
 });
 
-afterAll(() => {
+afterAll(async () => {
+  if (sqliteDb) (await import('@/lib/db/driver.js')).getAdapterSync()?.close();
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
   if (originalDataDir === undefined) delete process.env.DATA_DIR;
   else process.env.DATA_DIR = originalDataDir;
 });
 
 describe("DB SQLite layer — public API parity", () => {
+  it('keeps provider flags and saves the cache read discount at request time',async()=>{
+    await sqliteDb.updateSettings({groupSessions:{codex:true},adaptiveConcurrency:{codex:false}});
+    await sqliteDb.updateSettings({groupSessions:{claude:false}});
+    expect((await sqliteDb.getSettings()).groupSessions).toEqual({codex:true,claude:false});
+    await sqliteDb.updatePricing({codex:{fixture:{input:2,output:1,cached:0.5}}});
+    for (const count of [100,200]) await sqliteDb.saveRequestUsage({provider:'codex',model:'fixture',latency:{total:10},tokens:{prompt_tokens:count,cached_tokens:100,completion_tokens:1}});
+    const {rows}=await sqliteDb.getSpeedRows('1h');
+    expect(rows.filter(row=>row.model==='fixture').map(row=>row.meta.discount)).toEqual([0.00015,0.00015]);
+  });
   it("settings: get → defaults; update → merge", async () => {
     const s = await sqliteDb.getSettings();
     expect(s).toBeDefined();
