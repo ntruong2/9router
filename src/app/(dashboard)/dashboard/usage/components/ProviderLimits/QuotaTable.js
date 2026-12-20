@@ -196,18 +196,17 @@ export default function QuotaTable({
           return (
             <div
               key={`${quota.name}-${quota.index}`}
-              className={`flex items-center gap-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${cellPad}`}
+              className={`grid grid-cols-[minmax(0,28%)_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${cellPad}`}
             >
               {/* Name */}
-              <div className="flex w-36 min-w-0 items-center gap-1.5">
-                <span className="text-[10px] shrink-0">{colors.emoji}</span>
+              <div className="flex min-w-0 items-center gap-1.5" title={quota.name}>
                 <span className={`${nameText} font-medium text-text-primary truncate`}>
                   {quota.name}
                 </span>
               </div>
 
               {/* Progress + used/total */}
-              <div className={`min-w-0 flex-1 ${compact ? "space-y-0.5" : "space-y-1.5"}`}>
+              <div className="min-w-0 space-y-1">
                 {!isUnlimited && !isCreditBalance && (
                 <div
                   role="progressbar"
@@ -215,7 +214,7 @@ export default function QuotaTable({
                   aria-valuemin={0}
                   aria-valuemax={100}
                   aria-valuenow={Math.max(0, Math.min(100, Math.round(quota.remaining)))}
-                  className={`${compact ? "h-1" : "h-1.5"} rounded-full overflow-hidden border ${colors.bgLight} ${
+                  className={`h-1.5 rounded-full overflow-hidden border ${colors.bgLight} ${
                     quota.remaining === 0 ? "border-border" : "border-transparent"
                   }`}
                 >
@@ -226,7 +225,7 @@ export default function QuotaTable({
                 </div>
                 )}
 
-                <div className={`flex items-center justify-between gap-1 min-w-0 ${compact ? "text-[10px]" : "text-xs"}`}>
+                <div className="flex items-center justify-between gap-1 min-w-0 text-xs">
                   <span
                     className="text-text-muted tabular-nums truncate"
                     title={
@@ -252,7 +251,7 @@ export default function QuotaTable({
               </div>
 
               {/* Reset time */}
-              <div className="min-w-0 shrink">
+              <div className="col-span-2 col-start-1 row-start-2 min-w-0 text-right">
                 {countdown !== "-" || resetDisplay ? (
                   compact ? (
                     <div
@@ -285,7 +284,7 @@ export default function QuotaTable({
                 <button
                   type="button"
                   onClick={() => onHideQuota(quota)}
-                  className={`inline-flex shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5 ${compact ? "h-5 w-5" : "h-8 w-8"}`}
+                  className="col-start-3 row-span-2 row-start-1 inline-flex size-10 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5"
                   title="Hide this quota row"
                   aria-label={`Hide quota ${quota.name}`}
                 >
