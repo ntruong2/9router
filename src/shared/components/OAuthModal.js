@@ -35,7 +35,7 @@ const PASTE_TOKEN_PROVIDERS = {
  * - Localhost: Auto callback via popup message
  * - Remote: Manual paste callback URL
  */
-export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId, codexConnectionId, importInfo }) {
+export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId }) {
   const [step, setStep] = useState("waiting"); // waiting | input | success | error
   const [authData, setAuthData] = useState(null);
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -202,7 +202,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     const flow = flowRef.current;
     if (flow.proxyStarted && !flow.stopSent && flow.proxyProvider) {
       flow.stopSent = true;
-      const query = flow.importState ? `?state=${encodeURIComponent(flow.importState)}` : "";
+      const query = flow.chatgptState ? `?state=${encodeURIComponent(flow.chatgptState)}` : "";
       fetch(`/api/oauth/${flow.proxyProvider}/stop-proxy${query}`, { keepalive: true }).catch(() => {});
     }
   }, []);
@@ -389,7 +389,6 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       // Build authorize URL first to get codeVerifier/state for codex server-side mode
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
-      if (provider === "chatgpt" && codexConnectionId) authorizeUrl.searchParams.set("codexConnectionId", codexConnectionId);
       if (provider === "chatgpt" && reconnectConnectionId) authorizeUrl.searchParams.set("reconnectConnectionId", reconnectConnectionId);
       if (oauthMeta) {
         Object.entries(oauthMeta).forEach(([k, v]) => { if (v) authorizeUrl.searchParams.set(k, v); });
@@ -397,13 +396,6 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const res = await fetch(authorizeUrl.toString());
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      if (codexConnectionId) {
-        if (flow !== flowRef.current || !isOpenRef.current) {
-          fetch(`/api/oauth/chatgpt/stop-proxy?state=${encodeURIComponent(data.state)}`).catch(() => {});
-          return;
-        }
-        Object.assign(flow, { importState: data.state, proxyProvider: provider, proxyStarted: true, stopSent: false });
-      }
 
       // Codex: start proxy with server-side session (auto-exchange) + fallback to channels
       let codexProxyActive = false;
@@ -450,22 +442,24 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       // ChatGPT: fixed-port loopback proxy (port 1456). The token exchange needs
       // the client_id ChatGPT issues on the redirect, so the proxy completes it.
       let chatgptServerSide = false;
-      // The open effect can run before the first localhost state update renders.
-      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-      if (provider === "chatgpt" && (!importInfo || loopback)) {
+      if (provider === "chatgpt") {
+        if (flow !== flowRef.current || !isOpenRef.current) {
+          fetch(`/api/oauth/chatgpt/stop-proxy?state=${encodeURIComponent(data.state)}`).catch(() => {});
+          return;
+        }
+        Object.assign(flow, { chatgptState: data.state, proxyProvider: provider, proxyStarted: true, stopSent: false });
         try {
           const proxyUrl = new URL(`/api/oauth/chatgpt/start-proxy`, window.location.origin);
-          if (codexConnectionId) proxyUrl.searchParams.set("codexConnectionId", codexConnectionId);
           proxyUrl.searchParams.set("state", data.state);
           const proxyRes = await fetch(proxyUrl.toString());
           const proxyData = await proxyRes.json();
+          if (flow !== flowRef.current || flow.stopSent) return;
           chatgptServerSide = !!proxyData.serverSide;
-          if (codexConnectionId && (flow !== flowRef.current || flow.stopSent)) return;
-          if (!chatgptServerSide && !importInfo) {
+          if (!chatgptServerSide) {
             // A listener without a registered session can never complete; free the port.
             fetch("/api/oauth/chatgpt/stop-proxy").catch(() => {});
           }
-          if (!proxyData.success && !(importInfo && proxyData.reason === "port_busy")) {
+          if (!proxyData.success) {
             throw new Error(
               proxyData.reason === "port_busy"
                 ? "Port 1456 in use; close the conflicting process and retry"
@@ -498,9 +492,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         throw new Error("No authorization URL returned from OAuth provider");
       }
 
-      if (importInfo) {
-        setStep("input");
-      } else if (provider === "codex" && codexProxyActive) {
+      if (provider === "codex" && codexProxyActive) {
         // Proxy active: callback will be handled server-side (auto-exchange) or via channels (fallback)
         setStep("waiting");
         popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
@@ -642,7 +634,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
   // Listen for OAuth callback via multiple methods
   useEffect(() => {
-    if (!authData || importInfo) return;
+    if (!authData) return;
     callbackProcessedRef.current = false; // Reset when authData changes
 
     // Handler for callback data - only process once
@@ -883,14 +875,6 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   return (
     <Modal isOpen={isOpen} title={modalTitle} onClose={handleClose} size="lg">
       <div className="flex flex-col gap-4">
-        {importInfo && <>
-          <p className="text-sm text-text-muted">{importInfo.progress}</p>
-          <div className="flex items-center justify-between gap-2">
-            <strong className="break-all">{importInfo.email}</strong>
-            <Button size="sm" variant="secondary" onClick={() => copy(importInfo.email, "email")}>{copied === "email" ? "Copied" : "Copy email"}</Button>
-          </div>
-          <p className="text-sm">Open the link in a fresh Incognito window. Sign in to the email above and grant ChatGPT plan access.</p>
-        </>}
         {/* Proxy OAuth (trae/windsurf/zed): browser flow; paste-token only when configured */}
         {PROXY_OAUTH_PROVIDERS.has(provider) && (step === "waiting" || step === "input" || step === "error") && (
           <>
@@ -968,8 +952,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         )}
 
         {/* Waiting + Manual Input combined (non-device-code, non-proxy) */}
-        {importInfo && !authData && step === "waiting" && <p role="status">Preparing sign-in link…</p>}
-        {(!importInfo || authData) && (step === "waiting" || step === "input") && !isDeviceCode && !PROXY_OAUTH_PROVIDERS.has(provider) && (
+        {(step === "waiting" || step === "input") && !isDeviceCode && !PROXY_OAUTH_PROVIDERS.has(provider) && (
           <>
             {/* Option A: Auto via popup */}
             <div className="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
@@ -977,7 +960,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
                 progress_activity
               </span>
               <span className="text-sm">
-                {importInfo ? (authData?.chatgptServerSide ? "Waiting for Incognito authorization…" : "Paste the redirect URL below, even if the page cannot load.") : isXaiProvider ? "Waiting for Grok Build OAuth…" : "Waiting for popup authorization…"}
+                {isXaiProvider ? "Waiting for Grok Build OAuth…" : "Waiting for popup authorization…"}
               </span>
             </div>
 
@@ -992,12 +975,12 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
             <div className="space-y-4">
               <div>
                 <p className="text-sm font-medium mb-2">
-                  {importInfo ? "Step 1: Copy the link into Incognito" : `Step 1: Open this ${isXaiProvider ? "Grok Build OAuth URL" : "URL"} in your browser`}
+                  Step 1: Open this {isXaiProvider ? "Grok Build OAuth URL" : "URL"} in your browser
                 </p>
                 <div className="flex gap-2">
                   <Input value={authData?.authUrl || ""} readOnly className="flex-1 font-mono text-xs" />
                   <Button variant="secondary" icon={copied === "auth_url" ? "check" : "content_copy"} onClick={() => copy(authData?.authUrl, "auth_url")} disabled={!authData?.authUrl}>
-                    {importInfo ? "Copy OAuth URL" : "Copy"}
+                    Copy
                   </Button>
                 </div>
               </div>
@@ -1026,7 +1009,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
               <Button onClick={handleManualSubmit} fullWidth disabled={!callbackUrl}>
                 Connect
               </Button>
-              {!importInfo && <Button onClick={handleClose} variant="ghost" fullWidth>Cancel</Button>}
+              <Button onClick={handleClose} variant="ghost" fullWidth>
+                Cancel
+              </Button>
             </div>
           </>
         )}
@@ -1109,17 +1094,15 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
             <h3 className="text-lg font-semibold mb-2">Connection Failed</h3>
             <p className="text-sm text-red-600 mb-4">{error}</p>
             <div className="flex gap-2">
-              {importInfo ? <Button fullWidth onClick={() => { stopOwnedProxy(); importInfo.update("failed"); }}>Record failure</Button> : <Button onClick={startOAuthFlow} variant="secondary" fullWidth>
+              <Button onClick={startOAuthFlow} variant="secondary" fullWidth>
                 Try Again
-              </Button>}
-              {!importInfo && <Button onClick={handleClose} variant="ghost" fullWidth>Cancel</Button>}
+              </Button>
+              <Button onClick={handleClose} variant="ghost" fullWidth>
+                Cancel
+              </Button>
             </div>
           </div>
         )}
-        {importInfo && <div className="flex gap-2">
-          <Button variant="secondary" onClick={handleClose}>Pause</Button>
-          <Button variant="ghost" onClick={() => { stopOwnedProxy(); importInfo.update("skip"); }}>Skip</Button>
-        </div>}
       </div>
     </Modal>
   );

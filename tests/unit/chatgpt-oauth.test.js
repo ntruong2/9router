@@ -9,17 +9,13 @@ vi.mock("@/lib/db/driver.js", () => ({ getAdapter: async () => ({ run() {}, get:
 
 vi.mock("@/models", () => ({ createProviderConnection: vi.fn(async row => ({ ...row, id: "new" })),
   updateProviderConnection: vi.fn(), getProviderConnectionById: vi.fn() }));
-vi.mock("@/lib/localDb", () => ({ getProviderConnections: async ({ provider }) => [
-  { id: "cx1", provider: "codex", email: "one@example.org", accessToken: "private" },
-  { id: "cx2", provider: "codex", email: "linked@example.org" },
-  { id: "plan", provider: "chatgpt", email: "LINKED@example.org", providerSpecificData: {clientId:'oaiapp_other'} },
-].filter(row => row.provider === provider) }));
+vi.mock("@/lib/localDb", () => ({ getProviderConnections: vi.fn() }));
 vi.mock("@/lib/oauth/providers", () => ({ exchangeTokens: vi.fn(), generateAuthData: async (_, uri, meta) => ({
   authUrl: `https://auth.openai.com/oauth/authorize?state=test&client_id=${meta?.clientId || 'dynamic_agent_client'}`, state: "test", nonce: "n", codeVerifier: "v",
 }) }));
 
 const context = action => ({ params: Promise.resolve({ provider: "chatgpt", action }) });
-const get = (action, id) => GET(new Request(`http://localhost/api/oauth/chatgpt/${action}?state=test&nonce=n&code_verifier=v&redirect_uri=http://127.0.0.1:1456/auth/callback${id ? `&codexConnectionId=${id}` : ""}`), context(action));
+const get = action => GET(new Request(`http://localhost/api/oauth/chatgpt/${action}?state=test&redirect_uri=http://127.0.0.1:1456/auth/callback`), context(action));
 afterEach(() => {
   stopChatGptProxy();
   clearChatGptSession("test");
@@ -38,20 +34,14 @@ it("only attaches an identity hint to an issued client on the same host", async 
   }
 });
 
-it("hints the selected email only for imports", async () => {
+it("starts a new registration without an account hint", async () => {
   const normal = await (await get("authorize")).json();
   expect(normal.authUrl).not.toContain("login_hint");
   expect(normal.authUrl).toContain('dynamic_agent_client');
-  const data = await (await get("authorize", "cx1")).json();
-  expect(new URL(data.authUrl).searchParams.get("login_hint")).toBe("one@example.org");
-  expect(JSON.stringify(data)).not.toContain("private");
-});
-it.each(["cx2", "plan", "missing"])("rejects linked or invalid source %s", async id => {
-  expect((await get("authorize", id)).status).toBe(400);
 });
 
-it("rejects a callback pasted after cancelling import", async () => {
-  await get("authorize", "cx1");
+it("rejects a callback pasted after cancelling sign-in", async () => {
+  await get("authorize");
   await get("stop-proxy");
   exchangeTokens.mockResolvedValue({ email: "one@example.org" });
   const result = await POST({ json: async () => ({ code: "abc", state: "test" }) }, context("exchange"));
@@ -67,32 +57,24 @@ it.each([['oaiapp_wrong','user'], ['oaiapp_saved','wrong']])('binds reconnect to
   const result = await POST({json: async()=>({state:'test',code:'abc',meta:{clientId}})},context('exchange'));
   expect(result.status).toBe(400);
 });
-it('rejects missing plan permission',async()=>{
-  await get('authorize','cx1');
-  exchangeTokens.mockResolvedValue({email:'one@example.org',isActive:false});
-  const result = await POST({json:async()=>({code:'abc',state:'test',meta:{clientId:'oaiapp_new'}})},context('exchange'));
-  expect(result.status).toBe(400);
-  expect(createProviderConnection).not.toHaveBeenCalled();
-});
 for (const mode of ["automatic", "manual"]) {
-  it.each([["other@example.org", false], [undefined, false], ["ONE@example.org", true]])(
-    `${mode} checks returned identity %s before saving`, async (email, allowed) => {
+  it(`${mode} saves a new ChatGPT connection`, async () => {
       let callback;
       vi.spyOn(http, "createServer").mockImplementation(handler => {
         callback = handler;
         return { listen: (_port, _host, ready) => ready(), on() {}, close() {} };
       });
-      await get("authorize", "cx1");
-      expect(await (await get("start-proxy", "cx1")).json()).toMatchObject({ serverSide: true });
-      exchangeTokens.mockResolvedValue({ email, accessToken: "plan-token", isActive: true });
+      await get("authorize");
+      expect(await (await get("start-proxy")).json()).toMatchObject({ serverSide: true });
+      exchangeTokens.mockResolvedValue({ email: "one@example.org", accessToken: "plan-token", isActive: true });
       if (mode === "automatic") {
         await callback({ url: "/auth/callback?code=abc&state=test&client_id=oaiapp_new" }, { writeHead() {}, end() {} });
-        expect(getChatGptSessionStatus("test").status).toBe(allowed ? "done" : "error");
+        expect(getChatGptSessionStatus("test").status).toBe("done");
       } else {
         const result = await POST({ json: async () => ({ code: "abc", state: "test",meta:{clientId:'oaiapp_new'} }) }, context("exchange"));
-        expect(result.ok).toBe(allowed);
+        expect(result.ok).toBe(true);
       }
-      expect(createProviderConnection).toHaveBeenCalledTimes(allowed ? 1 : 0);
-      if (allowed) expect(createProviderConnection).toHaveBeenCalledWith(expect.objectContaining({ provider: "chatgpt", accessToken: "plan-token" }));
+      expect(createProviderConnection).toHaveBeenCalledTimes(1);
+      expect(createProviderConnection).toHaveBeenCalledWith(expect.objectContaining({ provider: "chatgpt", accessToken: "plan-token" }));
     });
 }

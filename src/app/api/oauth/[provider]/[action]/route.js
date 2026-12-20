@@ -9,8 +9,6 @@ import {
 } from "@/lib/oauth/providers";
 import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/models";
 import { getProviderConnections } from "@/lib/localDb";
-import { codexImportOptions } from "@/lib/oauth/chatgptCodexImport";
-import { claimImport } from "@/lib/oauth/chatgptImportQueue";
 import { requestLease, requestStatus, resolveLeaseEndpoint, resolveMcodeDataDir, AuthLeaseError } from "open-sse/services/minimaxCodeLease.js";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
 import {
@@ -178,23 +176,8 @@ export async function GET(request, { params }) {
         try { const p = new URL(redirectUri).port; if (p) meta.nativeAppPort = p; } catch { /* ignore */ }
       }
       if (provider === "chatgpt") {
-        let expectedEmail, registration, isCurrent;
-        if (searchParams.has("codexConnectionId")) {
-        const [codex, plans] = await Promise.all(["codex", "chatgpt"].map(provider => getProviderConnections({ provider })));
-        const source = codexImportOptions([...codex, ...plans]).find(c => c.id === meta.codexConnectionId);
-        if (!source || source.linked) {
-          return NextResponse.json({ error: source ? "Already connected. Use Reconnect." : "Select a Codex account with an email." }, { status: 400 });
-        }
-          expectedEmail = source.email;
-          if (meta.importRevision) {
-            const { getAdapter } = await import("@/lib/db/driver.js");
-            try {
-              isCurrent = claimImport(await getAdapter(), source.id, Number(meta.importRevision));
-            } catch {
-              return NextResponse.json({error:"Import changed. Reopen the list to continue."}, {status:409});
-            }
-          }
-        } else if (meta.reconnectConnectionId) {
+        let registration;
+        if (meta.reconnectConnectionId) {
           registration = await getProviderConnectionById(meta.reconnectConnectionId);
           if (registration?.provider !== provider) return NextResponse.json({error:"Unknown ChatGPT registration"}, {status:400});
         }
@@ -203,10 +186,10 @@ export async function GET(request, { params }) {
         const authData = await generateAuthData(provider, redirectUri, { hostId, clientId,
           idTokenHint: subject && clientId ? registration.idToken : undefined });
         const url = new URL(authData.authUrl);
-        if (expectedEmail || registration?.email) url.searchParams.set("login_hint", expectedEmail || registration.email);
+        if (registration?.email) url.searchParams.set("login_hint", registration.email);
         authData.authUrl = url.toString();
-        if (!registerChatGptSession({ ...authData, redirectUri, expectedEmail, hostId, clientId, subject,
-          reconnectConnectionId: registration?.id, isCurrent })) {
+        if (!registerChatGptSession({ ...authData, redirectUri, hostId, clientId, subject,
+          reconnectConnectionId: registration?.id })) {
           return NextResponse.json({ error: "Could not prepare ChatGPT sign-in." }, { status: 500 });
         }
         return NextResponse.json(authData, { headers: { "Cache-Control": "no-store" } });
@@ -238,8 +221,8 @@ export async function GET(request, { params }) {
       }
       if (provider === "chatgpt") {
         const session = getChatGptSessionStatus(searchParams.get("state"));
-        if (!session || (searchParams.has("codexConnectionId") && !session.expectedEmail)) {
-          return NextResponse.json({ success: false, reason: "Import session expired. Start again." }, { status: 400 });
+        if (!session) {
+          return NextResponse.json({ success: false, reason: "Sign-in session expired. Start again." }, { status: 400 });
         }
         const result = await startChatGptProxy();
         return NextResponse.json({ ...result, serverSide: result.success });

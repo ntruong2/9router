@@ -2,7 +2,6 @@ import http from "http";
 import { URL } from "url";
 import { CODEX_CONFIG, TRAE_CONFIG, WINDSURF_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 import { CHATGPT_FIXED_PORT } from "open-sse/config/chatgpt.js";
-import { checkImportEmail } from "../chatgptCodexImport.js";
 
 // Loopback origin guard for local callback proxies.
 // Legit OAuth redirects are top-level navigations (no `Origin` header); a cross-site
@@ -1179,21 +1178,18 @@ export function beginChatGptExchange(session, supplied) {
 }
 
 export function validateChatGptExchange(state, session, tokens) {
-  if (getChatGptSessionStatus(state) !== session || (session.isCurrent && !session.isCurrent())) throw new Error("Sign-in cancelled or expired.");
-  checkImportEmail(session.expectedEmail, tokens.email);
+  if (getChatGptSessionStatus(state) !== session) throw new Error("Sign-in cancelled or expired.");
   if (session.subject && session.subject !== tokens.providerSpecificData?.subject) throw new Error("ChatGPT account changed.");
-  if (session.expectedEmail && tokens.isActive !== true) throw new Error("ChatGPT plan access was not granted.");
 }
 
-export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, expectedEmail, clientId, subject, hostId, isCurrent }) {
+export function registerChatGptSession({ state, codeVerifier, redirectUri, nonce, reconnectConnectionId, clientId, subject, hostId }) {
   if (!state || !codeVerifier || !redirectUri || !nonce) return false;
   const cutoff = Date.now() - CHATGPT_PROXY_TIMEOUT_MS;
   for (const [key, entry] of chatgptPendingExchanges) {
     if (entry.createdAt < cutoff) chatgptPendingExchanges.delete(key);
   }
   chatgptPendingExchanges.set(state, {
-    clientId, subject, hostId, isCurrent,
-    expectedEmail,
+    clientId, subject, hostId,
     codeVerifier,
     redirectUri,
     nonce,
@@ -1326,7 +1322,6 @@ export function startChatGptProxy() {
             // Keep the original state so the modal keeps polling the attempt it
             // started; only the verifier and nonce are renewed.
             const authUrl = new URL(next.authUrl);
-            if (session.expectedEmail) authUrl.searchParams.set("login_hint", session.expectedEmail);
             authUrl.searchParams.set("state", state);
             session.codeVerifier = next.codeVerifier;
             session.nonce = next.nonce;

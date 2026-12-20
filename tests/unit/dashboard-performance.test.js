@@ -12,12 +12,12 @@ vi.mock('@/models', () => ({
 }));
 vi.mock('@/lib/db/index.js', () => ({ SPEED_PERIODS: ['1h','24h'], getSpeedRows: vi.fn(async () => ({rows: [], accountNames: {}})) }));
 afterEach(() => vi.useRealTimers());
-it('scopes provider details while preserving the full list and import picker', async () => {
+it('scopes provider details without returning accounts from other providers', async () => {
   expect((await (await providers()).json()).connections).toHaveLength(2);
   const response = await providers(new Request('http://localhost/api/providers?provider=chatgpt'));
   const data = await response.json();
   expect(data.connections.map(c => c.id)).toEqual(['2']);
-  expect(data.codexOptions).toEqual([{id:'1',email:'a@example.org',linked:true}]);
+  expect(Object.keys(data)).toEqual(['connections']);
   expect(JSON.stringify(data)).not.toContain('secret');
 });
 it('shares speed work by period, expires and retries failures', async () => {

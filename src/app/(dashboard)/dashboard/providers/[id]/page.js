@@ -3,7 +3,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import ConnectionList from "./ConnectionList";
-import ChatGptImportModal from "./ChatGptImportModal";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
@@ -68,7 +67,6 @@ export default function ProviderDetailPage() {
   const [showAddApiKeyModal, setShowAddApiKeyModal] = useState(false);
   const [addConnectionError, setAddConnectionError] = useState("");
   const [showBulkImportCodex, setShowBulkImportCodex] = useState(false);
-  const [showCodexPicker, setShowCodexPicker] = useState(false);
   const [showBulkImportGrokCli, setShowBulkImportGrokCli] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showEditNodeModal, setShowEditNodeModal] = useState(false);
@@ -1428,11 +1426,6 @@ export default function ProviderDetailPage() {
     return getProviderIconSrc(providerInfo.id);
   };
 
-  const importCodexButton = providerId === "chatgpt" && (
-    <Button size="sm" icon="person_add" variant="secondary" onClick={() => setShowCodexPicker(true)}>
-      Import from Codex
-    </Button>
-  );
 
   return (
     <div className="flex min-w-0 flex-col gap-6 px-1 sm:gap-8 sm:px-0">
@@ -1693,7 +1686,6 @@ export default function ProviderDetailPage() {
                         Cookie
                       </Button>
                     )}
-                    {importCodexButton}
                     {providerId === "codex" && (
                       <Button size="sm" icon="playlist_add" variant="secondary" onClick={() => setShowBulkImportCodex(true)}>
                         {translate("Bulk Add")}
@@ -1767,7 +1759,6 @@ export default function ProviderDetailPage() {
                       Cookie
                     </Button>
                   )}
-                  {importCodexButton}
                   {providerId === "codex" && (
                     <Button
                       size="sm"
@@ -1958,9 +1949,6 @@ export default function ProviderDetailPage() {
         />
       )}
 
-      {providerId === "chatgpt" && showCodexPicker && (
-        <ChatGptImportModal providerInfo={providerInfo} onConnected={fetchConnections} onClose={() => setShowCodexPicker(false)} />
-      )}
 
       {/* Xiaomi Desktop: auto-import local credentials modal */}
       <XiaomiMimoAuthModal

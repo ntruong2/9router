@@ -9,7 +9,6 @@ import {
 import { AI_PROVIDERS, APIKEY_PROVIDERS, FREE_TIER_PROVIDERS, WEB_COOKIE_PROVIDERS, isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isCustomEmbeddingProvider } from "@/shared/constants/providers";
 import { normalizeProviderId, normalizeProviderSpecificData } from "@/lib/providerNormalization";
 import { toProviderConnectionResponse } from "@/lib/providerConnectionResponse";
-import { codexImportOptions } from "@/lib/oauth/chatgptCodexImport";
 
 export const dynamic = "force-dynamic";
 
@@ -75,12 +74,7 @@ export async function GET(request) {
       };
     });
 
-    const result = { connections: safeConnections };
-    if (provider === "chatgpt") {
-      const codex = await getProviderConnections({ provider: "codex" });
-      result.codexOptions = codexImportOptions([...codex, ...connections]);
-    }
-    return NextResponse.json(result);
+    return NextResponse.json({ connections: safeConnections });
   } catch (error) {
     console.log("Error fetching providers:", error);
     return NextResponse.json({ error: "Failed to fetch providers" }, { status: 500 });
