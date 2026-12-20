@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSpeedRows, SPEED_PERIODS } from "@/lib/db/index.js";
 import { buildSpeedStats } from "@/shared/services/speedStats.js";
 import { readLiveSpeed } from "@/shared/services/liveSpeed.js";
+import { listPins } from '@/lib/db/repos/sessionPins.js';
 
 export const dynamic = "force-dynamic";
 
@@ -11,8 +12,11 @@ function speedStats(period) {
   const previous = cache.get(period);
   if (previous && previous.expires > Date.now()) return previous.result;
   const entry = { expires: Infinity };
-  entry.result = getSpeedRows(period).then(({ rows, accountNames }) => {
+  entry.result = getSpeedRows(period).then(async ({ rows, accountNames }) => {
     const stats = buildSpeedStats(rows, { accountNames });
+    stats.sessions = (await listPins()).map(({connectionId,...pin}) => ({
+      ...pin, account:accountNames[connectionId] || connectionId.slice(0,8),
+    }));
     entry.expires = Date.now() + 5000;
     return stats;
   }).catch(error => {

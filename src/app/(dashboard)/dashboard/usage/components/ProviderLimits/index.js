@@ -847,7 +847,8 @@ export default function ProviderLimits() {
   }, []);
 
   const toggleSessionPin = useCallback(async (provider) => {
-    const next = !(sessionPin[provider] === true);
+    const previous = sessionPin[provider];
+    const next = previous === true ? false : previous === false ? 'opencode' : true;
     setSessionPin((current) => ({ ...current, [provider]: next }));
     try {
       const response = await fetch("/api/settings", {
@@ -858,7 +859,7 @@ export default function ProviderLimits() {
       if (!response.ok) throw new Error(`Failed to update ${provider} SessionPin`);
     } catch (error) {
       console.error(`Error updating ${provider} SessionPin:`, error);
-      setSessionPin((current) => ({ ...current, [provider]: !next }));
+      setSessionPin((current) => ({ ...current, [provider]: previous }));
     }
   }, [sessionPin]);
 
@@ -1399,12 +1400,12 @@ export default function ProviderLimits() {
             <button
               type="button"
               onClick={() => toggleSessionPin(providerFilter)}
-              aria-pressed={sessionPin[providerFilter] === true}
+              aria-pressed={typeof sessionPin[providerFilter] === 'boolean' ? sessionPin[providerFilter] : 'mixed'}
               className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${sessionPin[providerFilter] === true ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300" : "border-black/10 text-text-primary dark:border-white/10"}`}
               title={`Keep each ${providerLabel(providerFilter)} session on one account until failover`}
             >
               <span className="material-symbols-outlined text-[14px]">push_pin</span>
-              <span className="hidden sm:inline">Pin Session</span>
+              <span>Pin: {sessionPin[providerFilter] === true ? 'All' : sessionPin[providerFilter] === false ? 'Off' : 'OpenCode only'}</span>
             </button>
           )}
 

@@ -2,6 +2,7 @@ import { expect, it, vi, afterEach } from 'vitest';
 import { GET as providers } from '@/app/api/providers/route.js';
 import { GET as speed } from '@/app/api/usage/speed/route.js';
 import { getSpeedRows } from '@/lib/db/index.js';
+vi.mock('@/lib/db/repos/sessionPins.js',()=>({listPins:async()=>[{session:'anon',connectionId:'abcdefgh-1',switches:1,cacheRatio:0.5}]}));
 
 vi.mock('@/models', () => ({
   getProviderNodes: async () => [],
@@ -24,7 +25,9 @@ it('shares speed work by period, expires and retries failures', async () => {
   vi.useFakeTimers();
   const read = period => speed(new Request(`http://localhost/api/usage/speed?period=${period}`));
   const responses = await Promise.all([read('24h'),read('24h'),read('1h')]);
-  expect((await responses[2].json()).live).toMatchObject({running:0,waiting:0,attempts:0,errorRate:null,fallbackRate:null});
+  const body = await responses[2].json();
+  expect(body.live).toMatchObject({running:0,waiting:0,attempts:0,errorRate:null,fallbackRate:null});
+  expect(body.sessions).toEqual([{session:'anon',account:'abcdefgh',switches:1,cacheRatio:0.5}]);
   expect(await responses[0].json()).toEqual(await responses[1].json());
   await read('24h');
   expect(getSpeedRows).toHaveBeenCalledTimes(2);

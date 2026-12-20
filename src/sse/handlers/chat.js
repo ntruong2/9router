@@ -25,7 +25,7 @@ import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { isChatRejectedImageModel } from "open-sse/config/providerModels.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
-import { resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
+import { extractClientSessionId, resolveSessionIdentity } from "open-sse/utils/sessionManager.js";
 import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
@@ -245,6 +245,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   const modelInfo = await getModelInfo(modelStr);
   const session = resolveSessionIdentity({ headers: clientRawRequest?.headers, body });
   const sessionId = scopeSessionId(session?.sessionId || null, apiKey);
+  const headers = clientRawRequest?.headers;
+  const stableSession = !!extractClientSessionId(headers, body);
+  const openCodeSession = stableSession && !!(headers?.['x-opencode-session'] || headers?.['x-opencode-session-id']);
 
   // If provider is null, this might be a combo name - check and handle
   if (!modelInfo.provider) {
@@ -349,6 +352,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       requestedModel: requestedModel || model,
       paidFallback: { comboName: routing.comboName, isFallback: routing.isFallback === true || excludeConnectionIds.size > 0 },
       sessionId,
+      stableSession, openCodeSession,
       reserveChatSlot: true,
     });
     if (request?.signal?.aborted) {
@@ -431,7 +435,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return errorResponse(499, "Request aborted");
     }
     // Time before the selected attempt includes any previous fallback attempts.
-    const timing = { route: performance.now() - routing.routeStart, onSample: credentials.onStreamLatency };
+    const timing = { route: performance.now() - routing.routeStart, onSample: credentials.onStreamLatency, onSessionUsage: credentials.onSessionUsage };
     const result = await handleChatCore({
       timing,
       clientSignal: request?.signal,
@@ -538,7 +542,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       )).shouldFallback;
 
     if (shouldFallback) {
-      if (provider === "codex" && sessionId) clearProviderSessionPin(provider, sessionId, credentials.connectionId);
+      if (provider === "codex" && sessionId) await clearProviderSessionPin(provider, sessionId, credentials.connectionId, !!credentials.onSessionUsage);
       log.warn("FALLBACK", `⇄ ACC:${credentials.connectionName} UNAVAILABLE (${result.status}) → NEXT ACCOUNT`);
       excludeConnectionIds.add(credentials.connectionId);
       lastError = result.error;

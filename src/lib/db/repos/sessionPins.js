@@ -1,0 +1,69 @@
+import { createHash } from 'node:crypto';
+import { getAdapter } from '../driver.js';
+import { SESSION_ACCOUNT_PIN_TTL_MS, MAX_SESSION_PINS } from '@/shared/services/sessionAccountPin.js';
+
+const scope = 'sessionPins';
+export function pinKey(provider, scopedSession) {
+  return createHash('sha256').update(JSON.stringify([provider, scopedSession])).digest('hex');
+}
+
+function read(db, key) {
+  const row = db.get('SELECT value FROM kv WHERE scope=? AND key=?', [scope,key]);
+  return row && JSON.parse(row.value);
+}
+
+function write(db, key, pin) {
+  db.run('INSERT OR REPLACE INTO kv(scope,key,value) VALUES(?,?,?)', [scope,key,JSON.stringify(pin)]);
+}
+
+export async function readPin(key, now) {
+  const pin = read(await getAdapter(), key);
+  return pin?.expiresAt > now && !pin.released ? pin.connectionId : null;
+}
+
+export async function releasePin(key, connectionId) {
+  const db = await getAdapter();
+  db.transaction(() => {
+    const pin = read(db,key);
+    if (pin && (!connectionId || pin.connectionId === connectionId)) {
+      write(db,key,{...pin,released:true});
+    }
+  });
+}
+
+export async function savePin(key, provider, connectionId, now) {
+  const db = await getAdapter();
+  let started;
+  db.transaction(() => {
+    const prev = read(db,key);
+    const pin = prev?.expiresAt > now ? prev : {provider, started:now, switches:0, input:0, cached:0};
+    if (pin.connectionId && pin.connectionId !== connectionId) pin.switches++;
+    started = pin.started;
+    write(db,key,{...pin,released:false,connectionId,updated:now,expiresAt:now+SESSION_ACCOUNT_PIN_TTL_MS});
+    // INSERT OR REPLACE gives the latest assignment the newest rowid.
+    if (!prev) db.run('DELETE FROM kv WHERE scope=? AND rowid IN (SELECT rowid FROM kv WHERE scope=? ORDER BY rowid DESC LIMIT -1 OFFSET ?)',[scope,scope,MAX_SESSION_PINS]);
+  });
+  return async tokens => {
+    const input = tokens?.prompt_tokens;
+    const cached = tokens?.cached_tokens ?? tokens?.cache_read_input_tokens;
+    if (!Number.isFinite(input) || input <= 0 || !Number.isFinite(cached) || cached < 0) return;
+    db.transaction(() => {
+      const pin = read(db,key);
+      if (pin?.started !== started) return;
+      pin.input += input;
+      pin.cached += Math.min(input,cached);
+      db.run('UPDATE kv SET value=? WHERE scope=? AND key=?',[JSON.stringify(pin),scope,key]);
+    });
+  };
+}
+
+export async function listPins(now = Date.now()) {
+  const db = await getAdapter();
+  return db.all('SELECT key,value FROM kv WHERE scope=? ORDER BY rowid DESC',[scope])
+    .flatMap(({key,value})=>{
+      const pin = JSON.parse(value);
+      if (pin.released || pin.expiresAt <= now) return [];
+      return [{session:key.slice(0,12),provider:pin.provider,connectionId:pin.connectionId,
+        updated:pin.updated,switches:pin.switches,cacheRatio:pin.input ? pin.cached/pin.input : null}];
+    });
+}

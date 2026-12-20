@@ -9,6 +9,7 @@ import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import { recoverClaudeRateLimitLocks, isClaudeUsageAvailable } from "./claudeQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 import { selectQuotaAccount } from "@/shared/services/smartQuotaDecision.js";
+import { pinKey, readPin, savePin, releasePin } from '@/lib/db/repos/sessionPins.js';
 import { breakLatencyTie, recordLatency } from "@/shared/services/streamLatency.js";
 import { getPaidFallbackDecision } from "@/shared/services/fallbackPolicy.js";
 import { createSessionPinState, getPinnedConnectionId, pinConnection, clearSessionPin, isSessionPinEnabled, leastSharedConnections } from "@/shared/services/sessionAccountPin.js";
@@ -28,8 +29,10 @@ const sessionPins = globalThis[Symbol.for("9router.sessionAccountPins")] ||= cre
 const sessionLoad = globalThis[Symbol.for("9router.sessionLoad")] ||= createSessionLoadState();
 const imageLoad = globalThis[Symbol.for("9router.imageLoad")] ||= createImageLoadState();
 
-export function clearProviderSessionPin(provider, sessionId, connectionId = null) {
+export async function clearProviderSessionPin(provider, sessionId, connectionId = null, persistent = false) {
   clearSessionPin(sessionPins, resolveProviderId(provider), sessionId, connectionId);
+  if (persistent) await releasePin(pinKey(resolveProviderId(provider),sessionId),connectionId)
+    .catch(() => log.warn('AUTH','Could not release stored session'));
 }
 
 export function getSessionLoadSnapshot(connections, settings) {
@@ -222,7 +225,9 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     const settings = options.settings ?? await getSettings();
     const pinConfigured = isSessionPinEnabled(settings, providerId);
-    const sessionPinEnabled = options.sessionId && pinConfigured;
+    const autoPin = options.openCodeSession && typeof settings.sessionPin?.[providerId] !== 'boolean';
+    const sessionPinEnabled = options.sessionId && (pinConfigured || autoPin);
+    const persistentKey = sessionPinEnabled && options.stableSession && pinKey(providerId,options.sessionId);
     // Smart load: in-flight requests are always tracked so the least-loaded account is preferred,
     // but a hard cap (queue, then 503) applies only when the provider has a configured limit.
     // An implicit default cap turned parallel agents and image batches into 503s.
@@ -231,7 +236,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     const imageLimit = configuredLimit(settings.imageMaxConcurrent, providerId) ?? Infinity;
     const balanceLoad = chatRequest;
     const balanceImageLoad = options.reserveImageSlot === true;
-    const pinnedSessionId = sessionPinEnabled ? getPinnedConnectionId(sessionPins, providerId, options.sessionId) : null;
+    let pinnedSessionId = sessionPinEnabled ? getPinnedConnectionId(sessionPins, providerId, options.sessionId) : null;
+    if (persistentKey) {
+      try { pinnedSessionId = await readPin(persistentKey,Date.now()); }
+      catch { log.warn('AUTH','Session storage unavailable; using local pin'); }
+    }
     if (options.paidFallback && settings.paidFallback?.enabled === true) {
       let denial;
       availableConnections = availableConnections.filter((candidate) => {
@@ -324,6 +333,11 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
     if (sessionPinEnabled) pinConnection(sessionPins, providerId, options.sessionId, connection.id);
+    let onSessionUsage;
+    if (persistentKey) {
+      try { onSessionUsage = await savePin(persistentKey,providerId,connection.id,Date.now()); }
+      catch { log.warn('AUTH','Could not persist session assignment'); }
+    }
     const releaseChatSlot = balanceLoad
       ? reserveConnectionLoad(sessionLoad, connection.id, { maxConcurrent: chatLimit, provider: providerId })
       : undefined;
@@ -333,6 +347,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
 
     return {
       releaseChatSlot,
+      onSessionUsage,
       onStreamLatency: chatRequest ? ms => recordLatency(providerId, requestedModel, connection.id, ms) : undefined,
       releaseImageSlot,
       authType: connection.authType,

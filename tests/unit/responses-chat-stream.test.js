@@ -10,6 +10,30 @@ import { saveRequestDetail } from '@/lib/usageDb.js';
 vi.mock('@/lib/usageDb.js', () => ({ saveRequestDetail: vi.fn(async () => {}), saveRequestUsage: async () => {}, appendRequestLog: async () => {} }));
 await initTranslators();
 
+it.each(['json','sse'])('records pinned usage for %s converted to JSON',async kind=>{
+  const {handleNonStreamingResponse}=await import('../../open-sse/handlers/chatCore/nonStreamingHandler.js');
+  const {handleForcedSSEToJson}=await import('../../open-sse/handlers/chatCore/sseToJsonHandler.js');
+  const onSessionUsage=vi.fn();
+  const usage={prompt_tokens:50,completion_tokens:2,prompt_tokens_details:{cached_tokens:30}};
+  const msg={role:'assistant',content:'ok'};
+  const options={provider:'openai',model:'test',body:{},sourceFormat:FORMATS.OPENAI,targetFormat:FORMATS.OPENAI,requestStartTime:Date.now(),onSessionUsage,appendLog:vi.fn(),trackDone:vi.fn(),reqLogger:{appendProviderResponse:vi.fn()}};
+  options.reqLogger = {logProviderResponse:vi.fn(),logConvertedResponse:vi.fn()};
+  const result=kind==='json'?await handleNonStreamingResponse({...options,providerResponse:Response.json({choices:[{message:msg}],usage})}):await handleForcedSSEToJson({...options,providerResponse:new Response(`data: ${JSON.stringify({choices:[{delta:msg,finish_reason:'stop'}],usage})}\n\ndata: [DONE]\n\n`,{headers:{'content-type':'text/event-stream'}})});
+  expect(result.success).toBe(true);
+  expect(onSessionUsage).toHaveBeenCalledTimes(1);
+});
+
+it('passes reported cache tokens to the pin exactly once, excluding unreported usage',async()=>{
+  const onSessionUsage = vi.fn();
+  const {onStreamComplete}=buildOnStreamComplete({provider:'codex',model:'test',body:{},requestStartTime:Date.now(),timing:{onSessionUsage}});
+  onStreamComplete({}, {input_tokens:100,output_tokens:2,input_tokens_details:{cached_tokens:60}},Date.now(),{completed:true});
+  await Promise.resolve();
+  expect(onSessionUsage).toHaveBeenCalledWith(expect.objectContaining({prompt_tokens:100,cached_tokens:60}));
+  onStreamComplete({}, {input_tokens:20,output_tokens:2},Date.now(),{completed:true});
+  await Promise.resolve();
+  expect(onSessionUsage).toHaveBeenCalledTimes(1);
+});
+
 async function translate(tail) {
   const data = 'data: {"type":"response.output_text.delta","delta":"Hello"}\n\n' + tail;
   const result = await handleStreamingResponse({

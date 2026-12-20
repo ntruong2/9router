@@ -1,8 +1,9 @@
 export const SESSION_ACCOUNT_PIN_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_SESSION_PINS = 4096;
+export const MAX_SESSION_PINS = 4096;
 
 export function isSessionPinEnabled(settings, provider) {
   const enabled = settings?.sessionPin?.[provider];
+  if (enabled === 'opencode') return false;
   return typeof enabled === "boolean" ? enabled : provider === "codex" && settings?.codexSessionPin === true;
 }
 

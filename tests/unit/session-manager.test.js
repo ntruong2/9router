@@ -138,6 +138,14 @@ describe("resolveSessionId", () => {
     expect(got).toBe("user-123");
   });
 
+  it('keeps OpenCode tool turns and cache keys stable across request ids', () => {
+    for (let i=0;i<6;i++) {
+      const headers = {'x-client-request-id': `request-${i}`};
+      expect(resolveSessionId({headers:{...headers,'x-opencode-session':'ses_a'},body:{messages:[]}})).toBe('ses_a');
+      expect(resolveSessionId({headers,body:{prompt_cache_key:'stable'}})).toBe('stable');
+    }
+  });
+
   it("keeps x-client-request-id as a session override outside Kiro scope", () => {
     const got = resolveSessionId({
       headers: { "x-client-request-id": "req-1" },

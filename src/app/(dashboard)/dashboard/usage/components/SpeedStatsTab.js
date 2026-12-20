@@ -73,6 +73,7 @@ export default function SpeedStatsTab() {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [expanded, setExpanded] = useState(null);
+  const [sessionLimit, setSessionLimit] = useState(10);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -230,6 +231,34 @@ export default function SpeedStatsTab() {
               </tbody>
             </table>
           </div>
+        </Card>
+      )}
+
+      {data?.sessions && (
+        <Card className="min-w-0 overflow-hidden p-0">
+          <div className="border-b border-border px-4 py-3">
+            <h3 className="text-sm font-semibold text-text-primary">Pinned sessions · {data.sessions.length}</h3>
+            <p className="mt-1 text-xs text-text-secondary">Sessions expire after 6 hours of inactivity. Switches and cached input are measured over each session, regardless of the selected period. A dash means no cache data was reported.</p>
+          </div>
+          {!data.sessions.length ? <p className="p-4 text-sm text-text-secondary">No active pins with a stable session ID.</p> : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-xs tabular-nums">
+                <thead className="bg-bg-subtle text-text-secondary"><tr>
+                  {['Session','Provider','Current account','Switches','Cached input','Last routed'].map((label,i)=><th key={label} scope="col" className={`px-4 py-2 ${i>=3?'text-right':''}`}>{label}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-border text-text-primary">
+                  {data.sessions.slice(0,sessionLimit).map(pin=><tr key={pin.session}>
+                    <td className="px-4 py-2 font-mono">{pin.session}</td><td className="px-4 py-2">{pin.provider}</td>
+                    <td className="max-w-[240px] truncate px-4 py-2" title={pin.account}>{pin.account}</td>
+                    <td className={`px-4 py-2 text-right ${pin.switches?'font-semibold text-amber-800 dark:text-amber-300':''}`}>{pin.switches}</td>
+                    <td className="px-4 py-2 text-right">{fmtPct(pin.cacheRatio)}</td>
+                    <td className="whitespace-nowrap px-4 py-2 text-right">{new Date(pin.updated).toLocaleTimeString()}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {sessionLimit<data.sessions.length && <button type="button" className="px-4 py-3 text-xs font-semibold text-primary" onClick={()=>setSessionLimit(n=>n+25)}>Show more sessions</button>}
         </Card>
       )}
 
