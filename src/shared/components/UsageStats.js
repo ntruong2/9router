@@ -11,7 +11,6 @@ function isLLMProvider(id) {
   return p.serviceKinds.includes("llm");
 }
 import Badge from "./Badge";
-import RecalculateCost from './RecalculateCost';
 import Card from "./Card";
 import { Skeleton } from "./Loading";
 import OverviewCardsBase from "@/app/(dashboard)/dashboard/usage/components/OverviewCards";
@@ -327,7 +326,6 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const sortOrder = searchParams.get("sortOrder") || "asc";
 
   const [periodStats, setPeriodStats] = useState(null);
-  const [costRevision,setCostRevision]=useState(0);
   const [liveStats, setLiveStats] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   // Keep period data stable so live pending/recent updates do not recompute tables and charts.
@@ -397,7 +395,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         setLoading(false);
         setFetching(false);
       });
-  }, [period,costRevision]);
+  }, [period]);
 
   // Keep live activity independent of slower period requests.
   useEffect(() => {
@@ -685,7 +683,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       {loading && !providers.length ? spinner : livePanel}
 
       {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <MemoUsageChart key={costRevision} period={period} />}
+      {loading ? spinner : <MemoUsageChart period={period} />}
 
       {/* Provider and model breakdown charts */}
       {!loading && (stats.byProvider || stats.byModel) && (
@@ -707,7 +705,6 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
-          {viewMode==='costs' && <div className="sm:ml-auto"><RecalculateCost key={period} period={period} onApplied={()=>setCostRevision(v=>v+1)}/></div>}
           <div className="grid grid-cols-2 items-center gap-1 rounded-full lg-inset p-1 sm:flex">
             <button
               onClick={() => setViewMode("costs")}
