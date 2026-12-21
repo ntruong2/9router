@@ -6,9 +6,10 @@ export function formatUsageCost(value) {
 const costFields = ['inputCost', 'cachedCost', 'outputCost'];
 
 export function usageCostCells(item) {
-  const amounts = costFields.map(field => item[field] == null ? '—' : formatUsageCost(item[field]));
+  const prefix = item.estimatedRequests ? '~' : '';
+  const amounts = costFields.map(field => item[field] == null ? '—' : prefix + formatUsageCost(item[field]));
   const total = item.totalCost ?? item.cost ?? 0;
-  let label = total === 0 && item.totalTokens > 0 ? 'Free' : formatUsageCost(total);
+  let label = total === 0 && item.totalTokens > 0 ? 'Free' : prefix + formatUsageCost(total);
   let note = '';
   if (item.incompleteSplit) {
     note = costFields.some(field => item[field] != null) ? 'Partial breakdown' : 'No breakdown';
@@ -80,6 +81,7 @@ export function groupDataByKey(data, keyField) {
     s.cost += item.cost || 0;
     if (item.unknownPrices) s.unknownPrices=(s.unknownPrices||0)+item.unknownPrices;
     if (item.missingTokenDetails) s.missingTokenDetails=(s.missingTokenDetails||0)+item.missingTokenDetails;
+    if (item.estimatedRequests) s.estimatedRequests=(s.estimatedRequests||0)+item.estimatedRequests;
     if (item.incompleteSplit) s.incompleteSplit=true;
     for (const field of costFields) {
       if (item[field] != null) s[field] = (s[field] ?? 0) + item[field];

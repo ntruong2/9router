@@ -38,11 +38,15 @@ it('counts legacy zeroes alongside paid and explicitly unknown rows without flag
     for(const [period,count] of [['24h',1],['7d',2],['all',2]]) {
       const stats=await db.getUsageStats(period);
       expect(stats.byModel[fixture.model+' (codex)'].unknownPrices).toBe(count);
-      expect(stats.byModel[image.model+' (codex)'].unknownPrices).toBe(3);
-      expect(stats.byModel[image.model+' (codex)'].missingTokenDetails).toBe(3);
+      const imageRow=stats.byModel[image.model+' (codex)'];
+      expect(imageRow.unknownPrices).toBeFalsy();
+      expect(imageRow.missingTokenDetails).toBeFalsy();
+      expect(imageRow.estimatedRequests).toBe(3);
+      expect(imageRow.cost).toBeCloseTo(.0159,8);
       expect(stats.byModel['mimo-v2.6-flash-free (opencode)'].unknownPrices).toBeFalsy();
-      expect(stats.byProvider.codex.unknownPrices).toBe(count+3);
-      expect(stats.totalCost).toBeCloseTo(.0084,8);
+      expect(stats.byProvider.codex.unknownPrices).toBe(count);
+      expect(stats.totalCost).toBeCloseTo(.0084+.0159,8);
+      expect((await db.getChartData(period)).reduce((n,b)=>n+b.cost,0)).toBeCloseTo(stats.totalCost,8);
     }
     const file=path.join(dir,'db','data.sqlite');
     expect(repair(file)).toMatchObject({rows:2,apply:false});
@@ -51,8 +55,8 @@ it('counts legacy zeroes alongside paid and explicitly unknown rows without flag
     for(const [period,count] of [['24h',2],['7d',3]]) {
       const stats=await db.getUsageStats(period);
       expect(stats.byModel[fixture.model+' (codex)'].unknownPrices).toBeFalsy();
-      expect(stats.byProvider.codex.unknownPrices).toBe(3);
-      expect(stats.totalCost).toBeCloseTo(count*.0084,8);
+      expect(stats.byProvider.codex.unknownPrices).toBeFalsy();
+      expect(stats.totalCost).toBeCloseTo(count*.0084+.0159,8);
       for(const dimension of ['byAccount','byModel','byProvider','byApiKey','byEndpoint']) {
         expect(Object.values(stats[dimension]).reduce((n,x)=>n+x.cost,0)).toBeCloseTo(stats.totalCost,8);
       }

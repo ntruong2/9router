@@ -22,14 +22,14 @@ it('keeps exact costs and unknown/free distinctions through live and daily rollu
     }
     for(const period of ['24h','7d']) {
       const stats=await db.getUsageStats(period);
-      expect(stats.totalCost).toBeCloseTo(.464*5+.232,9);
+      expect(stats.totalCost).toBeCloseTo(.464*5+.232+.23,9);
       expect(stats.byModel[model+'(fast) (codex)']).toMatchObject({requests:3,promptTokens:300000,cachedTokens:240000,completionTokens:3000});
       expect(stats.byModel[model+'(fast) (codex)'].cost).toBeCloseTo(.464*3,9);
       expect(stats.byModel[model+' (codex)'].requests).toBe(1);
       expect(stats.byModel[model+'(fast-low) (codex)'].requests).toBe(2);
       const groups=buildUsageGroups(stats.byModel,{},'cost','desc','rawModel');
       expect(groups[0].summary).toMatchObject({inputCost:.96,cachedCost:.192,outputCost:.24});
-      expect(groups.find(g=>g.groupKey.includes('image')).summary.unknownPrices).toBe(1);
+      expect(groups.find(g=>g.groupKey.includes('image')).summary).toMatchObject({estimatedRequests:1,cost:.23});
       expect(groups.find(g=>g.groupKey.includes('free')).summary.unknownPrices).toBeFalsy();
     }
   } finally {
