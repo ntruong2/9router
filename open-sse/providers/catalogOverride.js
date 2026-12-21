@@ -75,6 +75,11 @@ export function getCatalogPricing(provider, model) {
   return load().prices[`${provider}:${baseId(model)}`] || null;
 }
 
+// Object identity changes on reload, including an explicit catalog invalidation.
+export function catalogPriceVersion() {
+  return load().prices;
+}
+
 // Force a re-read on the next lookup (called right after a sync writes the file).
 export function invalidateCatalog() {
   cachedMtime = -1;

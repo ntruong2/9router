@@ -102,6 +102,16 @@ export async function getPricingForModel(provider, model, tier) {
     automatic:automatic[provider],catalog:getCatalogPricing});
 }
 
+// One synchronous snapshot for all model/tier lookups in a usage report.
+export function usageRateSnapshot(db, catalog) {
+  const read = scope => Object.fromEntries(db.all('SELECT key, value FROM kv WHERE scope = ?', [scope])
+    .map(row => [row.key, parseJson(row.value, {})]));
+  const manual = read('pricing');
+  const automatic = withOpenRouterAliases(dropNegativeRates(read('pricingAuto')));
+  return (provider, model, tier) => resolveUsagePrice({provider, model, tier, catalog,
+    manual: manual[provider], automatic: automatic[provider]});
+}
+
 // Atomic merge inside transaction (per-provider read-modify-write)
 export async function updatePricing(pricingData) {
   const db = await getAdapter();

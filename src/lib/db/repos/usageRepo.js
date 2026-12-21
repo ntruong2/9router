@@ -1,6 +1,7 @@
 import { EventEmitter } from "events";
 import { usageModel } from 'open-sse/providers/usagePricing.js';
 import { costParts, effectiveRates } from 'open-sse/providers/pricing.js';
+import { usageWindow } from './usageEstimateCache.js';
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { getMeta, setMeta } from "../helpers/metaStore.js";
@@ -454,9 +455,8 @@ function estimateImage(row, pricing) {
   return parts?.total > 0 ? {...parts, estimatedRequests:1} : null;
 }
 
-function zeroCostRows(db, start) {
-  return db.all(`SELECT timestamp,provider,model,connectionId,apiKey,endpoint,meta,tokens,promptTokens,completionTokens
-    FROM usageHistory WHERE cost=0 AND (promptTokens>0 OR completionTokens>0) AND timestamp>=?`,[start.toISOString()]);
+function reportWindow(db,start=new Date()) {
+  return usageWindow(db,start,getLocalDateKey,estimateImage);
 }
 
 export async function getUsageStats(period = "all") {
@@ -562,33 +562,27 @@ export async function getUsageStats(period = "all") {
   }
 
   const useDailySummary = period !== "24h" && period !== "today";
-  // Earlier versions stored both missing prices and free usage as zero.
-  // Resolve one rate per model and tier, then update only this report's counters.
-  const legacy=new Map();
-  function collectLegacy(row,targets,parts) {
-    if (!row.model || !row.provider) return;
-    const tier=parseJson(row.tokens,{})?.service_tier;
-    const key=JSON.stringify([row.provider,row.model,tier]);
-    if (!legacy.has(key)) legacy.set(key,{provider:row.provider,model:row.model,tier,rows:[]});
-    legacy.get(key).rows.push({row,targets:targets.filter(Boolean),parts});
+  function applyAdjustment({estimate,image,count},targets,parts) {
+    if (estimate) stats.totalCost+=estimate.total;
+    for (const target of targets) {
+      if (!target) continue;
+      if (estimate) {
+        target.cost+=estimate.total;
+        mergeCosts(target,estimate);
+        if (parts?.unknownPrices) target.unknownPrices=Math.max(0,(target.unknownPrices||0)-count);
+        if (parts?.missingTokenDetails) target.missingTokenDetails=Math.max(0,(target.missingTokenDetails||0)-count);
+      } else {
+        if (!parts) target.unknownPrices=Math.min(target.requests,(target.unknownPrices||0)+count);
+        if (image && !parts?.missingTokenDetails) target.missingTokenDetails=Math.min(target.unknownPrices||0,(target.missingTokenDetails||0)+count);
+      }
+    }
   }
 
   if (useDailySummary) {
     const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
     const maxDays = periodDays[period] || null;
     const dayRows = loadDaysInRange(db, maxDays);
-    const legacyByDay=new Map();
-    if(dayRows.length) {
-      const start=new Date(`${dayRows[0].dateKey}T00:00:00`);
-      for(const row of zeroCostRows(db,start)) {
-        const parts=parseJson(row.meta,{})?.parts;
-        if (parts != null && !parts.unknownPrices) continue;
-        row.parts=parts;
-        const day=getLocalDateKey(row.timestamp);
-        if(!legacyByDay.has(day)) legacyByDay.set(day,[]);
-        legacyByDay.get(day).push(row);
-      }
-    }
+    const window=reportWindow(db,dayRows.length ? new Date(`${dayRows[0].dateKey}T00:00:00`) : now);
 
     for (const dr of dayRows) {
       const dateKey = dr.dateKey;
@@ -680,12 +674,12 @@ export async function getUsageStats(period = "all") {
         mergeCosts(stats.byEndpoint[epKey],ep);
         if (dateKey > (stats.byEndpoint[epKey].lastUsed || "")) stats.byEndpoint[epKey].lastUsed = dateKey;
       }
-      for(const r of legacyByDay.get(dateKey) || []) {
+      for(const r of window.days.get(dateKey)?.values() || []) {
         const key=`${r.model}|${r.provider}`;
         if(!day.byModel?.[key]) continue;
         const account=day.byAccount?.[r.connectionId];
         const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
-        collectLegacy(r,[stats.byProvider[r.provider],stats.byModel[`${r.model} (${r.provider})`],
+        applyAdjustment(r,[stats.byProvider[r.provider],stats.byModel[`${r.model} (${r.provider})`],
           account && stats.byAccount[`${account.rawModel} (${account.provider} - ${name})`],
           stats.byApiKey[`${r.apiKey||'local-no-key'}|${key}`],stats.byEndpoint[`${r.endpoint||'Unknown'}|${key}`]],r.parts);
       }
@@ -700,11 +694,9 @@ export async function getUsageStats(period = "all") {
       maxDays ? Date.now() - maxDays * 86400000 : 0,
       Date.now() - OVERLAY_WINDOW_MS
     );
-    const histRows = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(overlayCutoff).toISOString()]
-    );
-    for (const e of histRows) {
+    const since = new Date(overlayCutoff).toISOString();
+    for (const e of window.recent) {
+      if (e.timestamp < since) continue;
       const ts = e.timestamp;
       const modelKey = e.provider ? `${e.model} (${e.provider})` : e.model;
       if (stats.byModel[modelKey] && new Date(ts) > new Date(stats.byModel[modelKey].lastUsed)) stats.byModel[modelKey].lastUsed = ts;
@@ -734,18 +726,15 @@ export async function getUsageStats(period = "all") {
     } else {
       cutoff = new Date(Date.now() - PERIOD_MS["24h"]).toISOString();
     }
-    const filtered = db.all(
-      `SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens, meta FROM usageHistory WHERE timestamp >= ?`,
-      [cutoff]
-    );
-
-    for (const r of filtered) {
-      const tokens = parseJson(r.tokens, {}) || {};
+    const until=now.toISOString();
+    for (const r of reportWindow(db).recent) {
+      if (r.timestamp < cutoff || r.timestamp > until) continue;
+      const tokens = r.tokens;
       const promptTokens = tokens.prompt_tokens || tokens.input_tokens || r.promptTokens || 0;
       const completionTokens = tokens.completion_tokens || tokens.output_tokens || r.completionTokens || 0;
       const cachedTokens = tokens.cached_tokens || tokens.cache_read_input_tokens || 0;
       const entryCost = r.cost || 0;
-      const parts=parseJson(r.meta,{})?.parts;
+      const parts=r.parts;
       const providerDisplayName = providerNodeNameMap[r.provider] || r.provider;
 
       stats.totalPromptTokens += promptTokens;
@@ -820,38 +809,19 @@ export async function getUsageStats(period = "all") {
       }
       const epe = stats.byEndpoint[epKey];
       mergeCosts(epe,parts);
-      if (!entryCost && (!parts || parts.unknownPrices) && (promptTokens>0 || completionTokens>0)) {
-        const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
-        collectLegacy(r,[stats.byProvider[r.provider],stats.byModel[modelKey],epe,
-          r.connectionId && stats.byAccount[`${r.model} (${r.provider} - ${name})`],
-          stats.byApiKey[r.apiKey?.trim()?`${r.apiKey.trim()}|${r.model}|${r.provider}`:'local-no-key']],parts);
-      }
       epe.requests++; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
+      if (r.adjustment) {
+        const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
+        applyAdjustment(r.adjustment,[stats.byProvider[r.provider],stats.byModel[modelKey],epe,
+          r.connectionId && stats.byAccount[`${r.model} (${r.provider} - ${name})`],
+          stats.byApiKey[r.apiKey?`${r.apiKey}|${r.model}|${r.provider||'unknown'}`:'local-no-key']],parts);
+      }
       if (new Date(r.timestamp) > new Date(epe.lastUsed)) epe.lastUsed = r.timestamp;
     }
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
   const {getPricingForModel}=await import('./pricingRepo.js');
-  for(const {provider,model,tier,rows} of legacy.values()) {
-    const rate=await getPricingForModel(provider,model,tier);
-    if(rate && !rate.input && !rate.output && !rate.cached && !rate.cache_creation) continue;
-    for (const {row,targets,parts} of rows) {
-      const estimate=estimateImage(row,rate);
-      if (estimate) stats.totalCost+=estimate.total;
-      for (const target of targets) {
-        if (estimate) {
-          target.cost+=estimate.total;
-          mergeCosts(target,estimate);
-          if (parts?.unknownPrices && target.unknownPrices) target.unknownPrices--;
-          if (parts?.missingTokenDetails && target.missingTokenDetails) target.missingTokenDetails--;
-        } else {
-          if (!parts) target.unknownPrices=Math.min(target.requests,(target.unknownPrices||0)+1);
-          if (rate?.imageInput!=null && !parts?.missingTokenDetails) target.missingTokenDetails=Math.min(target.unknownPrices||0,(target.missingTokenDetails||0)+1);
-        }
-      }
-    }
-  }
   // Keep coverage for archived daily totals with no remaining detail records.
   for (const row of Object.values(stats.byModel)) {
     if (!row.cost && row.inputCost==null && !row.unknownPrices && (row.promptTokens || row.completionTokens)) {
@@ -862,28 +832,15 @@ export async function getUsageStats(period = "all") {
   return stats;
 }
 
-async function addChartEstimates(db, start, bucketFor) {
-  const {getPricingForModel}=await import('./pricingRepo.js');
-  const rates=new Map();
-  for (const row of zeroCostRows(db,start)) {
-    const parts=parseJson(row.meta,{})?.parts;
-    if (!row.model || !row.provider || (parts && !parts.unknownPrices)) continue;
-    const bucket=bucketFor(row);
-    if (!bucket) continue;
-    const tier=parseJson(row.tokens,{})?.service_tier;
-    const key=JSON.stringify([row.provider,row.model,tier]);
-    if (!rates.has(key)) rates.set(key,await getPricingForModel(row.provider,row.model,tier));
-    const estimate=estimateImage(row,rates.get(key));
-    if (estimate) bucket.cost=(bucket.cost||0)+estimate.total;
-  }
-}
-
-async function chartDays(db,dayRows) {
+function chartDays(db,dayRows) {
   const days=Object.fromEntries(dayRows.map(r=>[r.dateKey,parseJson(r.data,{})]));
-  if (dayRows.length) await addChartEstimates(db,new Date(dayRows[0].dateKey+'T00:00:00'),row=>{
-    const day=days[getLocalDateKey(row.timestamp)];
-    return day?.byModel?.[`${row.model}|${row.provider}`] && day;
-  });
+  if (!dayRows.length) return days;
+  const window=reportWindow(db,new Date(dayRows[0].dateKey+'T00:00:00'));
+  for (const [key,day] of Object.entries(days)) {
+    for (const row of window.days.get(key)?.values() || []) {
+      if (row.estimate && day.byModel?.[`${row.model}|${row.provider}`]) day.cost=(day.cost||0)+row.estimate.total;
+    }
+  }
   return days;
 }
 
@@ -892,30 +849,26 @@ export async function getChartData(period = "7d") {
   const now = Date.now();
 
   if (period === "today") {
-    const bucketCount = 24;
     const bucketMs = 3600000;
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const startTime = startOfDay.getTime();
-    const endTime = startTime + bucketCount * bucketMs;
+    const tomorrow = new Date(startOfDay);
+    tomorrow.setDate(tomorrow.getDate()+1);
+    const bucketCount = Math.ceil((tomorrow.getTime()-startTime)/bucketMs);
     const labelFn = (ts) => new Date(ts).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false });
     const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
 
-    const rows = db.all(
-      `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(startTime).toISOString()]
-    );
-    for (const r of rows) {
+    for (const r of reportWindow(db).recent) {
       const t = new Date(r.timestamp).getTime();
-      if (t < startTime || t >= endTime) continue;
+      if (t < startTime || t > now) continue;
       const idx = Math.floor((t - startTime) / bucketMs);
       if (idx >= 0 && idx < bucketCount) {
         buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
-        buckets[idx].cost += r.cost || 0;
+        buckets[idx].cost += r.cost || r.adjustment?.estimate?.total || 0;
         buckets[idx].requests += 1;
       }
     }
-    await addChartEstimates(db,startOfDay,r=>buckets[Math.floor((Date.parse(r.timestamp)-startTime)/bucketMs)]);
     return buckets;
   }
 
@@ -926,22 +879,14 @@ export async function getChartData(period = "7d") {
     const startTime = now - bucketCount * bucketMs;
     const buckets = Array.from({ length: bucketCount }, (_, i) => ({ label: labelFn(startTime + i * bucketMs), tokens: 0, cost: 0, requests: 0 }));
 
-    const rows = db.all(
-      `SELECT timestamp, promptTokens, completionTokens, cost FROM usageHistory WHERE timestamp >= ?`,
-      [new Date(startTime).toISOString()]
-    );
-    for (const r of rows) {
+    for (const r of reportWindow(db).recent) {
       const t = new Date(r.timestamp).getTime();
       if (t < startTime || t > now) continue;
       const idx = Math.min(Math.floor((t - startTime) / bucketMs), bucketCount - 1);
       buckets[idx].tokens += (r.promptTokens || 0) + (r.completionTokens || 0);
-      buckets[idx].cost += r.cost || 0;
+      buckets[idx].cost += r.cost || r.adjustment?.estimate?.total || 0;
       buckets[idx].requests += 1;
     }
-    await addChartEstimates(db,new Date(startTime),r=>{
-      const t=Date.parse(r.timestamp);
-      return t<=now && buckets[Math.min(Math.floor((t-startTime)/bucketMs),bucketCount-1)];
-    });
     return buckets;
   }
 
@@ -950,7 +895,7 @@ export async function getChartData(period = "7d") {
   if (period === "all") {
     const dayRows = loadDaysInRange(db, null);
     if (!dayRows.length) return [];
-    const dayMap = await chartDays(db,dayRows);
+    const dayMap = chartDays(db,dayRows);
 
     const earliest = new Date(dayRows[0].dateKey + "T00:00:00");
     const today = new Date();
@@ -976,7 +921,7 @@ export async function getChartData(period = "7d") {
 
   // Build map of dateKey → day data
   const dayRows = loadDaysInRange(db, bucketCount);
-  const dayMap = await chartDays(db,dayRows);
+  const dayMap = chartDays(db,dayRows);
 
   return Array.from({ length: bucketCount }, (_, i) => {
     const d = new Date(today);
