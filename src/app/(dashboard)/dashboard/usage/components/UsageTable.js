@@ -4,10 +4,9 @@ import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
-import { USAGE_VALUE_COLUMNS } from "@/shared/utils/usageGrouping";
+import { USAGE_VALUE_COLUMNS, formatUsageCost as fmtCost } from "@/shared/utils/usageGrouping";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
 
 function fmtTime(iso) {
   if (!iso) return "Never";
@@ -66,9 +65,9 @@ function ValueCells({ item, viewMode, isSummary = false }) {
       <td className={`${CELL} text-right text-text-muted`}>
         {item.incompleteSplit || item.unknownPrices || item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
       </td>
-      <td className={`${CELL} text-right`}>
-        <span className="text-[13px] font-semibold text-warning">
-          {item.unknownPrices ? (item.cost ? `${fmtCost(item.cost)} + unknown` : 'Unknown price') : fmtCost(item.totalCost || item.cost)}
+      <td className={`${CELL} text-right !whitespace-normal [overflow-wrap:anywhere]`}>
+        <span className="text-xs font-semibold text-warning">
+          {item.unknownPrices ? (item.cost ? `${fmtCost(item.cost)} + unknown` : item.missingTokenDetails===item.unknownPrices ? 'Missing token details' : 'Unknown price') : item.cost===0 && item.totalTokens>0 ? 'Free' : fmtCost(item.totalCost || item.cost)}
         </span>
       </td>
     </>
@@ -165,7 +164,7 @@ export default function UsageTable({
         </div>
       ) : null}
       <div className="overflow-x-auto">
-        <table className="w-full table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
+        <table className={`w-full ${viewMode==='costs'?'min-w-[940px]':''} table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden`}>
           <colgroup>
             {colWidths.map((width, index) => (
               <col key={index} style={{ width: `${width}%` }} />

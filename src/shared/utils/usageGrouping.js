@@ -1,3 +1,8 @@
+export function formatUsageCost(value) {
+  if(value>0 && value<0.0001) return '<$0.0001';
+  return `$${(value||0).toFixed(value>0 && value<0.01?4:2)}`;
+}
+
 export const USAGE_VALUE_COLUMNS = {
   tokens: [
     { field: "promptTokens", label: "Input" },
@@ -69,6 +74,7 @@ export function groupDataByKey(data, keyField) {
     s.totalTokens += item.totalTokens || 0;
     s.cost += item.cost || 0;
     if (item.unknownPrices) s.unknownPrices=(s.unknownPrices||0)+item.unknownPrices;
+    if (item.missingTokenDetails) s.missingTokenDetails=(s.missingTokenDetails||0)+item.missingTokenDetails;
     if (item.incompleteSplit) s.incompleteSplit=true;
     s.inputCost += item.inputCost || 0;
     s.cachedCost += item.cachedCost || 0;

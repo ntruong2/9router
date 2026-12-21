@@ -11,6 +11,7 @@ function isLLMProvider(id) {
   return p.serviceKinds.includes("llm");
 }
 import Badge from "./Badge";
+import RecalculateCost from './RecalculateCost';
 import Card from "./Card";
 import { Skeleton } from "./Loading";
 import OverviewCardsBase from "@/app/(dashboard)/dashboard/usage/components/OverviewCards";
@@ -326,6 +327,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const sortOrder = searchParams.get("sortOrder") || "asc";
 
   const [periodStats, setPeriodStats] = useState(null);
+  const [costRevision,setCostRevision]=useState(0);
   const [liveStats, setLiveStats] = useState(null);
   const [activeProviders, setActiveProviders] = useState([]);
   // Keep period data stable so live pending/recent updates do not recompute tables and charts.
@@ -395,7 +397,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         setLoading(false);
         setFetching(false);
       });
-  }, [period]);
+  }, [period,costRevision]);
 
   // Keep live activity independent of slower period requests.
   useEffect(() => {
@@ -513,10 +515,10 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
           columns: MODEL_COLUMNS,
           groupedData: buildUsageGroups(stats.byModel, pendingMap, sortBy, sortOrder, "rawModel"),
           storageKey: "usage-stats:expanded-models",
-          emptyMessage: "No usage recorded yet.",
-          renderSummaryCells: (group) => (
-            <>
-              <td className="px-3 py-2.5 text-text-muted">—</td>
+            emptyMessage: "No usage recorded yet.",
+            renderSummaryCells: (group) => (
+              <>
+                <td className="px-3 py-2.5 text-text-muted">{group.items.length===1 ? group.items[0].provider : `${group.items.length} providers`}</td>
               <td className="px-3 py-2.5 text-right">{fmt(group.summary.requests)}</td>
               <td className="px-3 py-2.5 text-right text-text-muted whitespace-nowrap">{fmtTime(group.summary.lastUsed)}</td>
             </>
@@ -683,7 +685,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       {loading && !providers.length ? spinner : livePanel}
 
       {/* Token / Cost chart - sync period */}
-      {loading ? spinner : <MemoUsageChart period={period} />}
+      {loading ? spinner : <MemoUsageChart key={costRevision} period={period} />}
 
       {/* Provider and model breakdown charts */}
       {!loading && (stats.byProvider || stats.byModel) && (
@@ -705,6 +707,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
               <option key={opt.value} value={opt.value}>{opt.label}</option>
             ))}
           </select>
+          {viewMode==='costs' && <div className="sm:ml-auto"><RecalculateCost key={period} period={period} onApplied={()=>setCostRevision(v=>v+1)}/></div>}
           <div className="grid grid-cols-2 items-center gap-1 rounded-full lg-inset p-1 sm:flex">
             <button
               onClick={() => setViewMode("costs")}

@@ -2,9 +2,9 @@
 
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
+import {formatUsageCost as fmtCost} from '@/shared/utils/usageGrouping';
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
 
 export default function OverviewCards({ stats }) {
   const missing=Object.values(stats.byModel||{}).filter(row=>row.unknownPrices);
@@ -32,8 +32,8 @@ export default function OverviewCards({ stats }) {
         <span className="text-[10px] text-text-muted">Estimated, not actual billing</span>
       </Card>
       {missing.length>0 && <details className="col-span-full break-words text-xs text-amber-800 dark:text-amber-300">
-        <summary className="cursor-pointer py-2">Unknown price · {fmt(missing.reduce((n,r)=>n+r.unknownPrices,0))} requests excluded from cost</summary>
-        {missing.map(row=><p key={`${row.provider}/${row.rawModel}`}>{row.provider}/{row.rawModel} · {fmt(row.unknownPrices)}</p>)}
+        <summary className="cursor-pointer py-2">Incomplete cost · {fmt(missing.reduce((n,r)=>n+r.unknownPrices,0))} requests excluded</summary>
+        {missing.map(row=><p key={`${row.provider}/${row.rawModel}`}>{row.provider}/{row.rawModel} · {fmt(row.unknownPrices)}{row.missingTokenDetails?` (${fmt(row.missingTokenDetails)} missing token details)`:''}</p>)}
       </details>}
     </div>
   );

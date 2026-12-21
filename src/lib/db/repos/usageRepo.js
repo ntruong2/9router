@@ -55,7 +55,7 @@ function getLocalDateKey(timestamp) {
 }
 
 function mergeCosts(target, source) {
-  for (const field of ['inputCost','cachedCost','outputCost','unknownPrices']) {
+  for (const field of ['inputCost','cachedCost','outputCost','unknownPrices','missingTokenDetails']) {
     if (source?.[field]!=null) target[field]=(target[field]||0)+source[field];
   }
 }
@@ -159,7 +159,10 @@ async function calculateCost(entry) {
     // cache-inclusive prompt_tokens convention this assumes).
     const { costParts } = await import("open-sse/providers/pricing.js");
     const parts=costParts(tokens,pricing,entry.timestamp);
-    if (!parts) return 0;
+    if (!parts) {
+      if(entry.parts.unknownPrices && pricing.imageInput!=null) entry.parts.missingTokenDetails=1;
+      return 0;
+    }
     entry.parts=parts;
     entry.discount = readDiscount(tokens,pricing,entry.timestamp);
     return parts.total;
@@ -538,11 +541,33 @@ export async function getUsageStats(period = "all") {
   }
 
   const useDailySummary = period !== "24h" && period !== "today";
+  // Earlier versions stored both missing prices and free usage as zero. Only
+  // inspect unmarked rows, and resolve each provider/model once per report.
+  const legacy=new Map();
+  function collectLegacy(row,targets) {
+    if (!row.model || !row.provider) return;
+    const key=JSON.stringify([row.provider,row.model]);
+    if (!legacy.has(key)) legacy.set(key,{provider:row.provider,model:row.model,counts:new Map()});
+    const {counts}=legacy.get(key);
+    for(const target of targets) if(target) counts.set(target,(counts.get(target)||0)+1);
+  }
 
   if (useDailySummary) {
     const periodDays = { "7d": 7, "30d": 30, "60d": 60 };
     const maxDays = periodDays[period] || null;
     const dayRows = loadDaysInRange(db, maxDays);
+    const legacyByDay=new Map();
+    if(dayRows.length) {
+      const start=new Date(`${dayRows[0].dateKey}T00:00:00`);
+      const zeroes=db.all(`SELECT timestamp,provider,model,connectionId,apiKey,endpoint,meta FROM usageHistory
+        WHERE cost=0 AND (promptTokens>0 OR completionTokens>0) AND timestamp>=?`,[start.toISOString()]);
+      for(const row of zeroes) {
+        if(parseJson(row.meta,{})?.parts!=null) continue;
+        const day=getLocalDateKey(row.timestamp);
+        if(!legacyByDay.has(day)) legacyByDay.set(day,[]);
+        legacyByDay.get(day).push(row);
+      }
+    }
 
     for (const dr of dayRows) {
       const dateKey = dr.dateKey;
@@ -633,6 +658,15 @@ export async function getUsageStats(period = "all") {
         stats.byEndpoint[epKey].cost += ep.cost || 0;
         mergeCosts(stats.byEndpoint[epKey],ep);
         if (dateKey > (stats.byEndpoint[epKey].lastUsed || "")) stats.byEndpoint[epKey].lastUsed = dateKey;
+      }
+      for(const r of legacyByDay.get(dateKey) || []) {
+        const key=`${r.model}|${r.provider}`;
+        if(!day.byModel?.[key]) continue;
+        const account=day.byAccount?.[r.connectionId];
+        const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
+        collectLegacy(r,[stats.byProvider[r.provider],stats.byModel[`${r.model} (${r.provider})`],
+          account && stats.byAccount[`${account.rawModel} (${account.provider} - ${name})`],
+          stats.byApiKey[`${r.apiKey||'local-no-key'}|${key}`],stats.byEndpoint[`${r.endpoint||'Unknown'}|${key}`]]);
       }
     }
 
@@ -765,15 +799,28 @@ export async function getUsageStats(period = "all") {
       }
       const epe = stats.byEndpoint[epKey];
       mergeCosts(epe,parts);
+      if (!entryCost && !parts && (promptTokens>0 || completionTokens>0)) {
+        const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
+        collectLegacy(r,[stats.byProvider[r.provider],stats.byModel[modelKey],epe,
+          r.connectionId && stats.byAccount[`${r.model} (${r.provider} - ${name})`],
+          stats.byApiKey[r.apiKey?`${r.apiKey}|${r.model}|${r.provider}`:'local-no-key']]);
+      }
       epe.requests++; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
       if (new Date(r.timestamp) > new Date(epe.lastUsed)) epe.lastUsed = r.timestamp;
     }
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
-  // Old rows have no pricing marker. Check zero-cost model groups once per
-  // distinct model, preserving explicitly free prices and free namespaces.
   const {getPricingForModel}=await import('./pricingRepo.js');
+  for(const {provider,model,counts} of legacy.values()) {
+    const rate=await getPricingForModel(provider,model);
+    if(rate && !rate.input && !rate.output && !rate.cached && !rate.cache_creation) continue;
+    for(const [target,count] of counts) {
+      target.unknownPrices=Math.min(target.requests,(target.unknownPrices||0)+count);
+      if(rate?.imageInput!=null) target.missingTokenDetails=Math.min(target.unknownPrices,(target.missingTokenDetails||0)+count);
+    }
+  }
+  // Keep coverage for archived daily totals with no remaining detail records.
   for (const row of Object.values(stats.byModel)) {
     if (!row.cost && row.inputCost==null && !row.unknownPrices && (row.promptTokens || row.completionTokens)) {
       const rate=await getPricingForModel(row.provider,row.rawModel);
