@@ -130,20 +130,7 @@ export class BaseExecutor {
       const transformedBody = this.transformRequest(model, body, stream, credentials);
       const headers = this.buildHeaders(credentials, stream, url, model, transformedBody);
       // User per-provider override wins over registry headers (blocked names filtered at the API)
-      if (providerOverrides?.headers) {
-        if (this.provider === 'claude' || this.provider === 'anthropic') {
-          // Fetch joins case variants with commas, which invalidates single-value headers.
-          const names = new Map(Object.keys(headers).map(name => [name.toLowerCase(), name]));
-          for (const [name, value] of Object.entries(providerOverrides.headers)) {
-            const key = name.toLowerCase();
-            const canonical = names.get(key) ?? name;
-            headers[canonical] = value;
-            names.set(key, canonical);
-          }
-        } else {
-          Object.assign(headers, providerOverrides.headers);
-        }
-      }
+      if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 
