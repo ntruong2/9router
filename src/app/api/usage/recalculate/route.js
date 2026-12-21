@@ -1,6 +1,6 @@
 import { getAdapter } from '@/lib/db/driver';
 import { DATA_FILE } from '@/lib/db/paths';
-import { verifyDashboardPassword } from '@/lib/auth/dashboardSession';
+import { getDashboardAuthSession } from '@/lib/auth/dashboardSession';
 import { recalculate } from '@/lib/db/recalculate';
 
 export const runtime='nodejs';
@@ -8,7 +8,10 @@ let busy=false;
 
 export async function POST(request) {
   const fail=(error,status)=>Response.json({error},{status});
-  if(request.headers.get('x-usage-preview')!=='1' || request.headers.get('sec-fetch-site')==='cross-site') return fail('Invalid origin',403);
+  const site=request.headers.get('sec-fetch-site');
+  if(request.headers.get('x-usage-preview')!=='1' || (site && site!=='same-origin')) return fail('Invalid origin',403);
+  const session=await getDashboardAuthSession(request.cookies.get('auth_token')?.value);
+  if(session?.authenticated!==true) return fail('Sign in to the dashboard to review costs.',401);
   const body=await request.json().catch(()=>null);
   if(!['preview','apply'].includes(body?.action) || !['24h','today','7d','30d','60d','all'].includes(body.period)) return fail('Invalid request',400);
   if(busy) return fail('A cost review is already running.',409);
@@ -17,7 +20,7 @@ export async function POST(request) {
   try {
     const apply=body.action==='apply';
     if(apply && !/^[a-f0-9]{64}$/.test(body.preview||'')) return fail('Preview required.',400);
-    if(apply && !await verifyDashboardPassword(body.password)) return fail('Incorrect dashboard password.',403);
+    if(apply && body.confirm!==true) return fail('Confirm the preview before applying.',400);
     const db=await getAdapter();
     if(!['node:sqlite','better-sqlite3'].includes(db.driver) || !process.getBuiltinModule?.('node:sqlite')?.backup) return fail('Requires native SQLite with online backup support.',503);
     const all=body.all===true;

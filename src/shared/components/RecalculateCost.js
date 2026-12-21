@@ -11,21 +11,19 @@ export default function RecalculateCost({period,onApplied}) {
   const [busy,setBusy]=useState(false);
   const [report,setReport]=useState(null);
   const [error,setError]=useState('');
-  const [password,setPassword]=useState('');
   const [all,setAll]=useState(false);
   const [progress,setProgress]=useState(null);
   const done=!!report?.backup;
   function close() {
     if(busy) return;
-    setPassword('');setOpen(false);setReport(null);setError('');
+    setOpen(false);setReport(null);setError('');
   }
   async function run(apply=false,full=all) {
     setAll(full);setProgress(null);
     setBusy(true);setError('');setOpen(true);
     if(!apply) setReport(null);
     try {
-      const body=JSON.stringify({action:apply?'apply':'preview',period,all:full,...(apply && {preview:report.preview,password})});
-      setPassword('');
+      const body=JSON.stringify({action:apply?'apply':'preview',period,all:full,...(apply && {preview:report.preview,confirm:true})});
       const res=await fetch('/api/usage/recalculate',{method:'POST',headers:{'Content-Type':'application/json','X-Usage-Preview':'1'},body});
       let result;
       if(res.ok && apply && full) {
@@ -47,12 +45,12 @@ export default function RecalculateCost({period,onApplied}) {
       } else result=await res.json();
       if(!res.ok) {
         if(res.status!==403) setReport(null);
-        setError(result.error);return;
+        setError(res.status===401?'Sign in to the dashboard and preview again.':result.error);return;
       }
       setReport(result);
       if(apply) onApplied();
     } catch {setReport(null);setError('No response. Refresh usage and preview again.');}
-    finally {setPassword('');setBusy(false);}
+    finally {setBusy(false);}
   }
   return <>
     <Button variant="outline" size="sm" onClick={()=>run(false,false)}>Recalculate Cost</Button>
@@ -77,12 +75,12 @@ export default function RecalculateCost({period,onApplied}) {
           </div>
           {report.skipped>0 && <p className="text-text-muted">Skipped requests lack reliable pricing or token details, or do not match the recorded charge.</p>}
           {done && <p role="status">Backup verified: {report.backup}<br/>Request and daily totals verified.</p>}
-          {!done && report.splits+report.adjustments>0 && <label className="block">Dashboard password<input type="password" autoComplete="current-password" className="lg-inset mt-1 h-10 w-full rounded-xl px-3" value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label>}
+          {!done && !busy && report.splits+report.adjustments>0 && <p>Confirm to back up the database and update {(report.splits+report.adjustments).toLocaleString()} requests.</p>}
         </>}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={close}>{done?'Done':'Cancel'}</Button>
           {!report && !busy && <Button onClick={()=>run()}>Retry preview</Button>}
-          {report && !done && report.splits+report.adjustments>0 && <Button disabled={busy||!password} onClick={()=>run(true)}>{all?'Back up & apply all':'Back up & apply'}</Button>}
+          {report && !done && report.splits+report.adjustments>0 && <Button disabled={busy} onClick={()=>run(true)}>{all?'Confirm & apply all':'Confirm & apply'}</Button>}
         </div>
       </div>
     </Modal>
