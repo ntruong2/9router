@@ -445,7 +445,7 @@ export function matchPattern(pattern, model) {
  * @param {string} model
  * @returns {object|null}
  */
-export function getPricingForModel(provider, model) {
+export function getPricingForModel(provider, model, { patterns = true } = {}) {
   if (!model) return null;
 
   // 1. Provider-specific override
@@ -462,6 +462,7 @@ export function getPricingForModel(provider, model) {
   if (MODEL_PRICING[model]) return MODEL_PRICING[model];
 
   // 4. Pattern match
+  if (!patterns) return null;
   for (const { pattern, pricing } of PATTERN_PRICING) {
     if (matchPattern(pattern, baseModel) || matchPattern(pattern, model)) {
       return pricing;
@@ -503,7 +504,7 @@ export function calculateCostFromTokens(tokens, pricing) {
 // do not expose a bill. https://developers.openai.com/api/docs/pricing/
 export function openAIUsageRate(provider, model) {
   if (!['codex','chatgpt','openai'].includes(provider)) return null;
-  if (/^gpt-image-2\.[56]-(sunburst|flare)$/.test(model)) {
+  if (/^gpt-image-2\.[56]$/.test(model)) {
     return {input:5,cached:1.25,imageInput:8,imageCached:2,output:30};
   }
   return model==='gpt-6.3-astra' ? MODEL_PRICING[model] : null;

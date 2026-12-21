@@ -5,6 +5,30 @@ import {readDiscount} from '@/shared/services/cacheSavings.js';
 import { buildOpenAiAliases, buildProviderAliases, parseOpenAiPricingHtml, parseOpenRouterModels } from "@/shared/services/pricingSync.js";
 
 describe("automatic pricing sync", () => {
+  it.each(['codex','openrouter','custom'])('resolves the longest recognized variant in %s without crossing families', provider => {
+    const base={input:2,output:5}, variant={input:3,output:7}, exact={input:4,output:9};
+    const model='vendor/demo-sunburst[1m](high)';
+    const manual={'vendor/demo':base};
+    const resolve=(name,automatic={})=>resolveUsagePrice({provider,model:name,manual,automatic});
+    expect(resolve(model)).toEqual(base);
+    expect(resolve(model,{'vendor/demo-sunburst':variant})).toEqual(variant);
+    expect(resolve(model,{'vendor/demo-sunburst[1m]':variant,[model]:exact})).toEqual(exact);
+    expect(resolve('vendor/demo-flare(fast-low)')).toMatchObject({input:4,output:10});
+    for(const name of ['other/demo-flare','vendor/demo-pro','vendor/demo-2.0','vendor/demo(fake)','vendor/demo:paid']) {
+      expect(resolve(name)).toBeNull();
+    }
+    expect(resolve('vendor/demo-flare:free').input).toBe(0);
+  });
+  it('inherits configured image rates before static defaults and preserves image accounting',()=>{
+    const rate={input:6,output:33,imageInput:10,imageCached:3};
+    for (const id of ['gpt-image-2.5','gpt-image-2.6']) {
+      const args={provider:'codex',model:id+'-sunburst'};
+      expect(resolveUsagePrice({...args,automatic:{[id]:rate}})).toEqual(rate);
+      expect(resolveUsagePrice({...args,catalog:(_,key)=>key===id?rate:null})).toEqual(rate);
+      expect(resolveUsagePrice({...args,model:id})).toMatchObject({input:5,imageInput:8,output:30});
+      expect(costParts({prompt_tokens:20,completion_tokens:3},resolveUsagePrice(args))).toBeNull();
+    }
+  });
   it('maps priority to the Fast usage name once, preserving context and reasoning',()=>{
     expect(usageModel('demo[1m]','priority')).toBe('demo[1m](fast)');
     expect(usageModel('demo[1m](high)','priority')).toBe('demo[1m](fast-high)');

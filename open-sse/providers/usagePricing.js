@@ -40,24 +40,49 @@ function scale(rate,factor) {
   return result;
 }
 
+// Only peel known modifiers. A version, vendor namespace or product like -mini
+// is part of the model identity. Fast is priced separately, exactly once.
+function pricingCandidates(model, fast) {
+  let name = fast ? model.slice(0, model.lastIndexOf('(fast')) : model;
+  const candidates = [name];
+  for (const suffix of [/\((?:none|minimal|low|medium|high|xhigh|max)\)$/, /\[1m\]$/, /-(?:sunburst|flare)$/]) {
+    const shorter = name.replace(suffix, '');
+    if (!shorter || shorter.endsWith('/')) break;
+    if (shorter !== name) candidates.push(shorter);
+    name = shorter;
+  }
+  return candidates;
+}
+
 // Both the live writer and the offline repair use the same provider-scoped resolver.
 export function resolveUsagePrice({provider,model,tier,manual={},automatic={},catalog=()=>null}) {
   if(!model) return null;
   const base=normalizedPricingModel(model);
-  const astra=(base==='gpt-6.3-astra' && ['codex','chatgpt','openai'].includes(provider)) ||
-    (provider==='openrouter' && base==='openai/gpt-6.3-astra');
-  const fast=usageModel(model,tier).slice(base.length).includes('(fast');
-  const lookup=fast?base:model;
-  const custom=manual[lookup] ?? manual[base];
-  if(!custom && (isFreeModel(base) || base.endsWith(':free') || (provider==='opencode' && base==='mimo-v2.6-flash-free'))) return ZERO_PRICING;
-  const standard=astra ? openAIUsageRate('openai','gpt-6.3-astra') : openAIUsageRate(provider,base);
-  let rate=custom ?? [automatic[lookup],automatic[base]].find(valid);
-  if(!rate && !model.includes(':')) {
-    const list=catalog(provider,base);
-    if(valid(list)) rate=list;
+  const billedModel=usageModel(model,tier);
+  const fast=billedModel.slice(base.length).includes('(fast');
+  const candidates=pricingCandidates(billedModel,fast);
+  const root=candidates.at(-1);
+  const astra=(root==='gpt-6.3-astra' && ['codex','chatgpt','openai'].includes(provider)) ||
+    (provider==='openrouter' && root==='openai/gpt-6.3-astra');
+  const standard=astra ? openAIUsageRate('openai','gpt-6.3-astra') : null;
+  let rate=null, custom=false;
+  for (const id of candidates) {
+    if (valid(manual[id])) {
+      rate=manual[id];
+      custom=true;
+      break;
+    }
+    if (isFreeModel(id) || id.endsWith(':free') || (provider==='opencode' && root==='mimo-v2.6-flash-free')) return ZERO_PRICING;
+    if (valid(automatic[id])) rate=automatic[id];
+    else if (!id.includes(':')) {
+      const list=catalog(provider,id);
+      if (valid(list)) rate=list;
+    }
+    rate ??= openAIUsageRate(provider,id) ?? builtin(provider,id,{patterns:false});
+    if (rate) break;
   }
-  if(!rate && provider==='codex' && base==='gpt-image-2.5') return null;
-  rate ??= standard ?? builtin(provider,lookup) ?? builtin(provider,base);
+  // Broad built-in globs must never outrank a configured base rate.
+  rate ??= builtin(provider,root);
   if(!rate || (!astra && !fast)) return rate;
   const factor=fast?2:1;
   const result=scale(rate,factor);
