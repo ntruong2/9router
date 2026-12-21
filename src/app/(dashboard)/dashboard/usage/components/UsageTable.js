@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
 import Badge from "@/shared/components/Badge";
-import { USAGE_VALUE_COLUMNS, formatUsageCost as fmtCost } from "@/shared/utils/usageGrouping";
+import { USAGE_VALUE_COLUMNS, formatUsageCost as fmtCost, usageCostCells } from "@/shared/utils/usageGrouping";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
 
@@ -54,21 +54,23 @@ function ValueCells({ item, viewMode, isSummary = false }) {
       </>
     );
   }
+  const [input, cached, output, total, note] = usageCostCells(item);
   return (
     <>
       <td className={`${CELL} text-right text-text-muted`}>
-        {item.incompleteSplit || item.unknownPrices || item.inputCost === undefined ? "—" : fmtCost(item.inputCost)}
+        {input}
       </td>
       <td className={`${CELL} text-right text-text-muted`}>
-        {!item.incompleteSplit && !item.unknownPrices && item.cachedCost ? fmtCost(item.cachedCost) : "—"}
+        {cached}
       </td>
       <td className={`${CELL} text-right text-text-muted`}>
-        {item.incompleteSplit || item.unknownPrices || item.outputCost === undefined ? "—" : fmtCost(item.outputCost)}
+        {output}
       </td>
       <td className={`${CELL} text-right !whitespace-normal [overflow-wrap:anywhere]`}>
         <span className="text-xs font-semibold text-warning">
-          {item.unknownPrices ? (item.cost ? `${fmtCost(item.cost)} + unknown` : item.missingTokenDetails===item.unknownPrices ? 'Missing token details' : 'Unknown price') : item.cost===0 && item.totalTokens>0 ? 'Free' : fmtCost(item.totalCost || item.cost)}
+          {total}
         </span>
+        {note && <span className="block text-xs text-text-muted">{note}</span>}
       </td>
     </>
   );

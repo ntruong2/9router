@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleImageGenerationCore } from "../../open-sse/handlers/imageGenerationCore.js";
 import { getExecutor } from "../../open-sse/executors/index.js";
 
-const imageModels = ["gpt-image-1.5", "gpt-image-2", "gpt-image-2.5", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"];
+const imageModels = ["gpt-image-1.5", "gpt-image-2", "gpt-image-2.5", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "gpt-image-2.6-sunburst"];
 const image = { created: 123, data: [{ b64_json: "aW1hZ2U=" }] };
 const nativeUsage = {
   input_tokens: 15,
@@ -55,7 +55,7 @@ describe("native Codex OAuth image generation", () => {
     expect(upstream).toMatchObject({ model, prompt: "A cute cat wearing a hat", output_format: "png" });
     expect(upstream).not.toHaveProperty("tools");
     expect(upstream).not.toHaveProperty("reasoning");
-    expect(onUsage).toHaveBeenCalledExactlyOnceWith({ prompt_tokens: 15, completion_tokens: 515, total_tokens: 530 });
+    expect(onUsage).toHaveBeenCalledExactlyOnceWith({ prompt_tokens: 15, image_input_tokens: 7, completion_tokens: 515, total_tokens: 530 });
     expect(onRequestSuccess).toHaveBeenCalledTimes(1);
   });
 
@@ -152,7 +152,7 @@ describe("legacy Codex image Responses compatibility", () => {
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toHaveProperty("tools");
   });
 
-  it.each([...imageModels, "gpt-image-2.6-flare", "gpt-image-2.6-sunburst"])("sends %s reference-image edits to the native Images edits endpoint", async (model) => {
+  it.each([...imageModels, "gpt-image-2.6-flare"])("sends %s reference-image edits to the native Images edits endpoint", async (model) => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse());
     vi.stubGlobal("fetch", fetchMock);
     const result = await handleImageGenerationCore(request({

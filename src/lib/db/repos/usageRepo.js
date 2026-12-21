@@ -547,8 +547,10 @@ export async function getUsageStats(period = "all") {
   function collectLegacy(row,targets) {
     if (!row.model || !row.provider) return;
     const key=JSON.stringify([row.provider,row.model]);
-    if (!legacy.has(key)) legacy.set(key,{provider:row.provider,model:row.model,counts:new Map()});
-    const {counts}=legacy.get(key);
+    if (!legacy.has(key)) legacy.set(key,{provider:row.provider,model:row.model,counts:new Map(),unclassified:new Map()});
+    const entry=legacy.get(key);
+    // Older unknown charges already count toward unknownPrices. Only refine their reason.
+    const counts=row.refineReason ? entry.unclassified : entry.counts;
     for(const target of targets) if(target) counts.set(target,(counts.get(target)||0)+1);
   }
 
@@ -559,10 +561,14 @@ export async function getUsageStats(period = "all") {
     const legacyByDay=new Map();
     if(dayRows.length) {
       const start=new Date(`${dayRows[0].dateKey}T00:00:00`);
-      const zeroes=db.all(`SELECT timestamp,provider,model,connectionId,apiKey,endpoint,meta FROM usageHistory
+      const zeroes=db.all(`SELECT timestamp,provider,model,connectionId,apiKey,endpoint,meta,tokens FROM usageHistory
         WHERE cost=0 AND (promptTokens>0 OR completionTokens>0) AND timestamp>=?`,[start.toISOString()]);
       for(const row of zeroes) {
-        if(parseJson(row.meta,{})?.parts!=null) continue;
+        const parts=parseJson(row.meta,{})?.parts;
+        if (parts != null) {
+          if (!parts.unknownPrices || parts.missingTokenDetails || parseJson(row.tokens,{})?.image_input_tokens != null) continue;
+          row.refineReason=true;
+        }
         const day=getLocalDateKey(row.timestamp);
         if(!legacyByDay.has(day)) legacyByDay.set(day,[]);
         legacyByDay.get(day).push(row);
@@ -799,7 +805,9 @@ export async function getUsageStats(period = "all") {
       }
       const epe = stats.byEndpoint[epKey];
       mergeCosts(epe,parts);
-      if (!entryCost && !parts && (promptTokens>0 || completionTokens>0)) {
+      const refineReason=parts?.unknownPrices && !parts.missingTokenDetails && tokens.image_input_tokens == null;
+      if (!entryCost && (!parts || refineReason) && (promptTokens>0 || completionTokens>0)) {
+        r.refineReason=refineReason;
         const name=connectionMap[r.connectionId] || `Account ${r.connectionId?.slice(0,8)}...`;
         collectLegacy(r,[stats.byProvider[r.provider],stats.byModel[modelKey],epe,
           r.connectionId && stats.byAccount[`${r.model} (${r.provider} - ${name})`],
@@ -812,12 +820,17 @@ export async function getUsageStats(period = "all") {
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
   const {getPricingForModel}=await import('./pricingRepo.js');
-  for(const {provider,model,counts} of legacy.values()) {
+  for(const {provider,model,counts,unclassified} of legacy.values()) {
     const rate=await getPricingForModel(provider,model);
     if(rate && !rate.input && !rate.output && !rate.cached && !rate.cache_creation) continue;
     for(const [target,count] of counts) {
       target.unknownPrices=Math.min(target.requests,(target.unknownPrices||0)+count);
       if(rate?.imageInput!=null) target.missingTokenDetails=Math.min(target.unknownPrices,(target.missingTokenDetails||0)+count);
+    }
+    if (rate?.imageInput != null) {
+      for (const [target,count] of unclassified) {
+        target.missingTokenDetails=Math.min(target.unknownPrices || 0,(target.missingTokenDetails||0)+count);
+      }
     }
   }
   // Keep coverage for archived daily totals with no remaining detail records.

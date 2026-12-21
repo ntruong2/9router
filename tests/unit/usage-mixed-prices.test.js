@@ -17,13 +17,15 @@ it('counts legacy zeroes alongside paid and explicitly unknown rows without flag
     const image={...fixture,model:'gpt-image-2.6-sunburst'};
     await db.saveRequestUsage({...image,timestamp:new Date(time).toISOString()});
     await db.saveRequestUsage({...image,timestamp:new Date(time+1000).toISOString()});
+    await db.saveRequestUsage({...image,timestamp:new Date(time+2000).toISOString()});
+    adapter.run("UPDATE usageHistory SET meta=? WHERE model=? AND timestamp=?",[JSON.stringify({parts:{unknownPrices:1}}),image.model,new Date(time+2000).toISOString()]);
     await db.saveRequestUsage({...fixture,provider:'opencode',model:'mimo-v2.6-flash-free'});
     adapter.run('UPDATE usageHistory SET cost=0,meta=NULL WHERE timestamp<=? OR provider=?',[new Date(time).toISOString(),'opencode']);
     for(const row of adapter.all('SELECT * FROM usageDaily')) {
       const day=JSON.parse(row.data);
       for(const key of ['byModel','byApiKey','byEndpoint','byProvider','byAccount']) for(const counter of Object.values(day[key])) {
         if(counter.unknownPrices) counter.unknownPrices--;
-        if(counter.missingTokenDetails) counter.missingTokenDetails--;
+        if(counter.missingTokenDetails) counter.missingTokenDetails-=2;
         if(counter.cost) {
           counter.cost=Math.max(0,counter.cost-.0084);
           counter.inputCost=Math.max(0,counter.inputCost-.008);
@@ -36,10 +38,10 @@ it('counts legacy zeroes alongside paid and explicitly unknown rows without flag
     for(const [period,count] of [['24h',1],['7d',2],['all',2]]) {
       const stats=await db.getUsageStats(period);
       expect(stats.byModel[fixture.model+' (codex)'].unknownPrices).toBe(count);
-      expect(stats.byModel[image.model+' (codex)'].unknownPrices).toBe(2);
-      expect(stats.byModel[image.model+' (codex)'].missingTokenDetails).toBe(2);
+      expect(stats.byModel[image.model+' (codex)'].unknownPrices).toBe(3);
+      expect(stats.byModel[image.model+' (codex)'].missingTokenDetails).toBe(3);
       expect(stats.byModel['mimo-v2.6-flash-free (opencode)'].unknownPrices).toBeFalsy();
-      expect(stats.byProvider.codex.unknownPrices).toBe(count+2);
+      expect(stats.byProvider.codex.unknownPrices).toBe(count+3);
       expect(stats.totalCost).toBeCloseTo(.0084,8);
     }
     const file=path.join(dir,'db','data.sqlite');
@@ -49,7 +51,7 @@ it('counts legacy zeroes alongside paid and explicitly unknown rows without flag
     for(const [period,count] of [['24h',2],['7d',3]]) {
       const stats=await db.getUsageStats(period);
       expect(stats.byModel[fixture.model+' (codex)'].unknownPrices).toBeFalsy();
-      expect(stats.byProvider.codex.unknownPrices).toBe(2);
+      expect(stats.byProvider.codex.unknownPrices).toBe(3);
       expect(stats.totalCost).toBeCloseTo(count*.0084,8);
       for(const dimension of ['byAccount','byModel','byProvider','byApiKey','byEndpoint']) {
         expect(Object.values(stats[dimension]).reduce((n,x)=>n+x.cost,0)).toBeCloseTo(stats.totalCost,8);

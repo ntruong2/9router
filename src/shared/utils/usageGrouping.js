@@ -3,6 +3,25 @@ export function formatUsageCost(value) {
   return `$${(value||0).toFixed(value>0 && value<0.01?4:2)}`;
 }
 
+const costFields = ['inputCost', 'cachedCost', 'outputCost'];
+
+export function usageCostCells(item) {
+  const amounts = costFields.map(field => item[field] == null ? '—' : formatUsageCost(item[field]));
+  const total = item.totalCost ?? item.cost ?? 0;
+  let label = total === 0 && item.totalTokens > 0 ? 'Free' : formatUsageCost(total);
+  let note = '';
+  if (item.incompleteSplit) {
+    note = costFields.some(field => item[field] != null) ? 'Partial breakdown' : 'No breakdown';
+  }
+  if (item.unknownPrices) {
+    const reason = !item.missingTokenDetails ? 'Unknown price'
+      : item.missingTokenDetails === item.unknownPrices ? 'Missing token details' : 'Missing prices and token details';
+    if (total) note = note ? `${note} · ${reason}` : reason;
+    else label = reason;
+  }
+  return [...amounts, label, note];
+}
+
 export const USAGE_VALUE_COLUMNS = {
   tokens: [
     { field: "promptTokens", label: "Input" },
@@ -23,25 +42,11 @@ export function sortData(dataMap, pendingMap = {}, sortBy, sortOrder) {
     .map(([key, data]) => {
       const totalTokens = (data.promptTokens || 0) + (data.completionTokens || 0);
       const totalCost = data.cost || 0;
-      // Legacy estimates are retained for sorting only; the UI hides incomplete splits.
-      const exact = Math.abs((data.inputCost||0)+(data.cachedCost||0)+(data.outputCost||0)-totalCost)<1e-8;
-      if (exact) return {...data,key,totalTokens,totalCost,pending:pendingMap[key]||0};
-      const cachedTokens = data.cachedTokens || 0;
-      const nonCachedInput = Math.max(0, (data.promptTokens || 0) - cachedTokens);
-      const inputCost = totalTokens > 0 ? nonCachedInput * (totalCost / totalTokens) : 0;
-      const cachedCost = totalTokens > 0 ? cachedTokens * (totalCost / totalTokens) : 0;
-      const outputCost = totalTokens > 0 ? (data.completionTokens || 0) * (totalCost / totalTokens) : 0;
-      return { ...data, key, totalTokens, totalCost, inputCost, cachedCost, outputCost, incompleteSplit:true, pending: pendingMap[key] || 0 };
+      const recorded = costFields.reduce((sum, field) => sum + (data[field] ?? 0), 0);
+      const incompleteSplit = Math.abs(recorded - totalCost) >= 1e-8;
+      return { ...data, key, totalTokens, totalCost, incompleteSplit, pending: pendingMap[key] || 0 };
     })
-    .sort((a, b) => {
-      let valA = a[sortBy];
-      let valB = b[sortBy];
-      if (typeof valA === "string") valA = valA.toLowerCase();
-      if (typeof valB === "string") valB = valB.toLowerCase();
-      if (valA < valB) return sortOrder === "asc" ? -1 : 1;
-      if (valA > valB) return sortOrder === "asc" ? 1 : -1;
-      return 0;
-    });
+    .sort((a, b) => compareValues(a[sortBy], b[sortBy], sortOrder));
 }
 
 export function getGroupKey(item, keyField) {
@@ -62,7 +67,7 @@ export function groupDataByKey(data, keyField) {
     if (!groups[gk]) {
       groups[gk] = {
         groupKey: gk,
-        summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, inputCost: 0, cachedCost: 0, outputCost: 0, lastUsed: null, pending: 0 },
+        summary: { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, totalTokens: 0, cost: 0, lastUsed: null, pending: 0 },
         items: [],
       };
     }
@@ -76,9 +81,9 @@ export function groupDataByKey(data, keyField) {
     if (item.unknownPrices) s.unknownPrices=(s.unknownPrices||0)+item.unknownPrices;
     if (item.missingTokenDetails) s.missingTokenDetails=(s.missingTokenDetails||0)+item.missingTokenDetails;
     if (item.incompleteSplit) s.incompleteSplit=true;
-    s.inputCost += item.inputCost || 0;
-    s.cachedCost += item.cachedCost || 0;
-    s.outputCost += item.outputCost || 0;
+    for (const field of costFields) {
+      if (item[field] != null) s[field] = (s[field] ?? 0) + item[field];
+    }
     s.pending += item.pending || 0;
     if (item.lastUsed && (!s.lastUsed || new Date(item.lastUsed) > new Date(s.lastUsed))) {
       s.lastUsed = item.lastUsed;
@@ -107,7 +112,7 @@ export function buildUsageGroups(dataMap, pendingMap, sortBy, sortOrder, keyFiel
   if (sortBy === keyField) {
     return groups.sort((a, b) => compareValues(a.groupKey, b.groupKey, sortOrder));
   }
-  if (groups.length && Object.hasOwn(groups[0].summary, sortBy)) {
+  if (groups.length && (costFields.includes(sortBy) || Object.hasOwn(groups[0].summary, sortBy))) {
     return groups.sort((a, b) => compareValues(a.summary[sortBy], b.summary[sortBy], sortOrder));
   }
   return groups;

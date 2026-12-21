@@ -1,5 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { buildUsageGroups, USAGE_VALUE_COLUMNS } from "@/shared/utils/usageGrouping.js";
+import { buildUsageGroups, USAGE_VALUE_COLUMNS, usageCostCells } from "@/shared/utils/usageGrouping.js";
+
+it('shows recorded amounts only, even when a group includes unsplit charges', () => {
+  const [group] = buildUsageGroups({
+    a: {rawModel:'m', promptTokens:100, cost:6, inputCost:2, cachedCost:0, outputCost:1},
+    b: {rawModel:'m', promptTokens:10, cost:4},
+  }, {}, 'cost', 'desc', 'rawModel');
+  expect(group.summary).toMatchObject({inputCost:2, cachedCost:0, outputCost:1, cost:10});
+  expect(usageCostCells(group.summary)).toEqual(['$2.00','$0.00','$1.00','$10.00','Partial breakdown']);
+  expect(usageCostCells(group.items[1])).toEqual(['—','—','—','$4.00','No breakdown']);
+});
+
+it('distinguishes missing rates, missing tokens and a measured zero', () => {
+  expect(usageCostCells({cost:3,inputCost:2,cachedCost:0,outputCost:1})).toEqual(['$2.00','$0.00','$1.00','$3.00','']);
+  expect(usageCostCells({unknownPrices:2,missingTokenDetails:2})).toEqual(['—','—','—','Missing token details','']);
+  expect(usageCostCells({unknownPrices:1})[3]).toBe('Unknown price');
+  expect(usageCostCells({unknownPrices:2,missingTokenDetails:1,cost:2,inputCost:2}).slice(3)).toEqual(['$2.00','Missing prices and token details']);
+});
 
 const groupOrder = (groups) => groups.map(({ groupKey }) => groupKey);
 
@@ -70,9 +87,9 @@ describe("Usage table sort fields", () => {
 
   it.each(["inputCost", "outputCost"])("ranks by summed %s rather than token count", (field) => {
     const data = {
-      a1: { keyName: "alice", promptTokens: 60, completionTokens: 60, cost: 60 },
-      a2: { keyName: "alice", promptTokens: 60, completionTokens: 60, cost: 60 },
-      b1: { keyName: "bob", promptTokens: 100, completionTokens: 100, cost: 200 },
+      a1: { keyName: "alice", promptTokens: 60, completionTokens: 60, cost: 60, inputCost:30, outputCost:30 },
+      a2: { keyName: "alice", promptTokens: 60, completionTokens: 60, cost: 60, inputCost:30, outputCost:30 },
+      b1: { keyName: "bob", promptTokens: 100, completionTokens: 100, cost: 200, inputCost:100, outputCost:100 },
     };
     expect(groupOrder(buildUsageGroups(data, {}, field, "desc", "keyName"))).toEqual(["bob", "alice"]);
   });

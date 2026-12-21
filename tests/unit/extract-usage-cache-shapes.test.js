@@ -15,6 +15,12 @@ vi.mock("../../open-sse/utils/stream.js", () => ({
 import { extractUsageFromResponse } from "../../open-sse/handlers/chatCore/requestDetail.js";
 import { canonicalizeUsage } from "../../open-sse/utils/usageTracking.js";
 
+it('keeps cache hits when Responses usage is canonicalized directly', () => {
+  const usage = {input_tokens:100, output_tokens:4, input_tokens_details:{cached_tokens:80}};
+  expect(canonicalizeUsage(usage)).toMatchObject({prompt_tokens:100, cached_tokens:80});
+  expect(canonicalizeUsage({...usage,cached_tokens:0}).cached_tokens).toBe(0);
+});
+
 // The three real-world usage shapes and how extractUsageFromResponse() must
 // surface their cache-read count so canonicalizeUsage() produces a correct
 // cached_tokens. Regression for non-streaming codex/Responses traffic, where
