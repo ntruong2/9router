@@ -28,9 +28,19 @@ function counters(day,r) {
 
 // Validate every candidate before writing. A price change must never silently
 // reprice an existing charge, even if the currently synced catalog differs.
-async function plan(db,period) {
+const batchSize=5000;
+async function plan(db,period,all,start,onBatch) {
   const report={splits:0,adjustments:0,skipped:0,delta:0,models:[],more:false};
-  const hash=createHash('sha256').update(period);
+  const hash=createHash('sha256').update(`${period}:${all}`);
+  const digests=[];
+  function flush() {
+    if(!changes.length) return;
+    const digest=hash.copy().digest('hex');
+    onBatch?.(changes,digest,digests.length);
+    digests.push(digest);
+    changes.length=0;
+    days.clear();
+  }
   const changes=[],models=new Map(),rates=new Map(),days=new Map();
   const readDay=db.prepare('SELECT data FROM usageDaily WHERE dateKey=?');
   const prices=scope=>Object.fromEntries(db.prepare('SELECT key,value FROM kv WHERE scope=?').all(scope).map(r=>[r.key,JSON.parse(r.value)]));
@@ -40,7 +50,6 @@ async function plan(db,period) {
   const query=db.prepare(`SELECT id,timestamp,provider,model,connectionId,apiKey,endpoint,cost,tokens,meta,promptTokens,completionTokens
     FROM usageHistory WHERE timestamp>=? AND id>? AND status IN ('ok','success') AND (promptTokens>0 OR completionTokens>0)
     AND (meta IS NULL OR meta NOT LIKE '%"parts"%') ORDER BY id LIMIT 500`);
-  const start=cutoff(period);
   let id=0;
   for(;;) {
     const batch=query.all(start,id);
@@ -72,27 +81,32 @@ async function plan(db,period) {
           counters(days.get(day),r).some(c=>!Number.isFinite(c?.cost))) {
         summary.skipped++;report.skipped++;continue;
       }
-      if(changes.length>=5000) {report.more=true;break;}
+      if(changes.length>=batchSize) {report.more=true;break;}
       const kind=delta?'adjustments':'splits';
       summary[kind]++;report[kind]++;summary.delta+=delta;report.delta+=delta;
-      hash.update(JSON.stringify([r.id,r.timestamp,r.provider,r.model,r.cost,parts]));
-      changes.push({r,day,parts,delta,meta:JSON.stringify({...meta,parts,discount:readDiscount(tokens,rate,r.timestamp)})});
+      const nextMeta=JSON.stringify({...meta,parts,discount:readDiscount(tokens,rate,r.timestamp)});
+      hash.update(JSON.stringify([r,nextMeta]));
+      changes.push({r,day,parts,delta,meta:nextMeta});
+      if(all && changes.length===batchSize) flush();
     }
     if(report.more || batch.length<500) break;
     await setImmediate();
   }
+  flush();
   report.models=[...models.values()];
   report.preview=hash.digest('hex');
-  return {report,changes};
+  return {report,digests};
 }
 
-export async function recalculate(file,period,preview) {
+export async function recalculate(file,period,preview,{all=false,progress,signal}={}) {
   const {DatabaseSync,backup}=await import('node:sqlite');
   const db=new DatabaseSync(file,{readOnly:!preview});
   try {
-    const {report,changes}=await plan(db,period);
+    const start=cutoff(period);
+    const {report,digests}=await plan(db,period,all,start);
     if(!preview) return report;
-    if(report.preview!==preview || !changes.length) throw Error('Preview changed');
+    if(report.preview!==preview || !digests.length) throw Error('Preview changed');
+    signal?.throwIfAborted();
     const dir=mkdtempSync(join(dirname(file),'pre-cost-'));
     const destination=join(dir,'data.sqlite');
     // On Windows an idle event loop can delay native backup completion until
@@ -103,15 +117,37 @@ export async function recalculate(file,period,preview) {
     try {
       if(check.prepare('PRAGMA quick_check').get().quick_check!=='ok') throw Error('Backup verification failed');
     } finally {check.close();}
+    let completed=0,delta=0;
+    const backupName=basename(dir);
+    // Replay with bounded memory. Only commit batches matching the approved preview.
+    const replay=await plan(db,period,all,start,(changes,digest,index)=>{
+      signal?.throwIfAborted();
+      if(digest!==digests[index]) throw Error('Preview changed');
+      delta+=applyBatch(db,changes);
+      completed+=changes.length;
+      progress?.({completed,delta,backup:backupName});
+    });
+    if(replay.report.preview!==preview || completed!==report.splits+report.adjustments || Math.abs(delta-report.delta)>1e-6) throw Error('Preview changed');
+    return {...report,backup:backupName,verified:true};
+  } finally {db.close();}
+}
+
+function applyBatch(db,changes) {
     db.exec('BEGIN IMMEDIATE');
     // Reload daily totals after the online backup to preserve concurrent usage.
     const days=new Map(),getDay=db.prepare('SELECT data FROM usageDaily WHERE dateKey=?');
     const update=db.prepare(`UPDATE usageHistory SET cost=?,meta=? WHERE id=? AND cost=? AND meta IS ? AND tokens IS ?
       AND timestamp=? AND model=? AND provider=? AND connectionId IS ? AND apiKey IS ? AND endpoint IS ?`);
+    const changesByDay=new Map();
+    const check=db.prepare('SELECT cost,meta FROM usageHistory WHERE id=?');
+    let total=0;
     for(const {r,day,parts,delta,meta} of changes) {
       if(!days.has(day)) days.set(day,JSON.parse(getDay.get(day)?.data||'null'));
       const data=days.get(day);
       if(update.run(r.cost+delta,meta,r.id,r.cost,r.meta,r.tokens,r.timestamp,r.model,r.provider,r.connectionId,r.apiKey,r.endpoint).changes!==1) throw Error('Preview changed');
+      if(!Number.isFinite(data?.cost)) throw Error('Invalid daily cost');
+      if(!changesByDay.has(day)) changesByDay.set(day,{before:data.cost,added:0});
+      changesByDay.get(day).added+=delta;
       data.cost+=delta;
       for(const c of counters(data,r)) {
         if(!Number.isFinite(c?.cost)) throw Error('Preview changed');
@@ -121,7 +157,15 @@ export async function recalculate(file,period,preview) {
     }
     const save=db.prepare('UPDATE usageDaily SET data=? WHERE dateKey=?');
     for(const [key,data] of days) if(save.run(JSON.stringify(data),key).changes!==1) throw Error('Preview changed');
+    for(const {r,delta,meta} of changes) {
+      const actual=check.get(r.id);
+      if(actual?.cost!==r.cost+delta || actual.meta!==meta) throw Error('History verification failed');
+      total+=actual.cost-r.cost;
+    }
+    for(const [day,{before,added}] of changesByDay) {
+      const saved=JSON.parse(getDay.get(day).data);
+      if(!Number.isFinite(saved.cost) || Math.abs(saved.cost-before-added)>1e-6 || JSON.stringify(saved)!==JSON.stringify(days.get(day))) throw Error('Daily verification failed');
+    }
     db.exec('COMMIT');
-    return {...report,backup:basename(dir)};
-  } finally {db.close();}
+    return total;
 }

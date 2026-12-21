@@ -31,5 +31,27 @@ it('previews matching splits and zeroes, rejects stale plans, backs up and appli
     expect(updated.byModel[key].inputCost).toBeCloseTo(.016,9);
     expect(updated.byModel[key].cost).toBeCloseTo(1.0168,9);
     expect((await recalculate(file,'all'))).toMatchObject({splits:0,adjustments:0,delta:0});
+    db.exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<5001)
+      INSERT INTO usageHistory SELECT NULL,timestamp,provider,model,connectionId,apiKey,endpoint,0,tokens,NULL,status,promptTokens,completionTokens FROM usageHistory,seq WHERE id=1`);
+    const single=await recalculate(file,'all');
+    expect(single).toMatchObject({adjustments:5000,more:true});
+    const full=await recalculate(file,'all',null,{all:true});
+    expect(full).toMatchObject({adjustments:5001,more:false,skipped:1});
+    const backups=()=>fs.readdirSync(dir).filter(x=>x.startsWith('pre-cost-')).length;
+    const before=backups(),events=[];
+    await expect(recalculate(file,'all',single.preview,{all:true})).rejects.toThrow('Preview changed');
+    const applied=await recalculate(file,'all',full.preview,{all:true,progress:e=>events.push(e)});
+    expect(backups()).toBe(before+1);
+    expect(events.map(e=>e.completed)).toEqual([5000,5001]);
+    expect(applied.verified).toBe(true);
+    expect(applied.delta).toBeCloseTo(.0084*5001,8);
+    expect(JSON.parse(db.prepare('SELECT data FROM usageDaily').get().data).cost).toBeCloseTo(1.0168+applied.delta,8);
+    expect((await recalculate(file,'all',null,{all:true})).adjustments).toBe(0);
+    db.exec(`INSERT INTO usageHistory SELECT NULL,timestamp,provider,model,connectionId,apiKey,endpoint,0,tokens,NULL,status,promptTokens,completionTokens FROM usageHistory WHERE id>3;
+      CREATE TRIGGER fail_last BEFORE UPDATE ON usageHistory WHEN OLD.id=10005 BEGIN SELECT RAISE(ABORT,'last batch failed'); END;`);
+    const retry=await recalculate(file,'all',null,{all:true});
+    await expect(recalculate(file,'all',retry.preview,{all:true})).rejects.toThrow('last batch failed');
+    expect(await recalculate(file,'all',null,{all:true})).toMatchObject({adjustments:1,delta:.0084});
+    expect(JSON.parse(db.prepare('SELECT data FROM usageDaily').get().data).cost).toBeCloseTo(1.0168+applied.delta+5000*.0084,8);
   }finally{db.close();fs.rmSync(dir,{recursive:true,force:true});}
 });
