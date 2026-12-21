@@ -420,7 +420,9 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
   const execute = async options => {
     const start = performance.now();
     try {
-      return await executor.execute(options);
+      const result = await executor.execute(options);
+      if (timing && provider === 'codex') timing.codexTiming = result.codexTiming;
+      return result;
     } finally {
       if (timing) timing.upstream = (timing.upstream || 0) + (performance.now() - start);
     }

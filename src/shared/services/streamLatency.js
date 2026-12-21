@@ -1,4 +1,4 @@
-import { getConnectionQuotaHealth, matchQuotaRows, resetPriority } from './smartQuota.js';
+import { getConnectionQuotaHealth, getQuotaRemainingPercentage, matchQuotaRows, resetPriority } from './smartQuota.js';
 
 const history = new Map();
 const windowMs = 15 * 60_000;
@@ -36,25 +36,39 @@ export function slowAccounts(now = Date.now()) {
 }
 
 // Compare only peers of the winner chosen by the existing routing policy.
-export function breakLatencyTie(selected, candidates, provider, model, requestedModel, active, now) {
+export function breakLatencyTie(selected, candidates, provider, model, requestedModel, active, now, smartNewSession=false) {
   if (!selected || candidates.length < 2 || !history.size) return selected;
   let best = average(provider, requestedModel, selected.id, now);
   if (best == null) return selected;
+  const original = best;
   const quota = connection => {
     const rows = matchQuotaRows(connection.smartQuotaSnapshot, model, provider);
     const health = getConnectionQuotaHealth(rows.length ? {
       ...connection, smartQuotaSnapshot: { ...connection.smartQuotaSnapshot, quotas: rows },
     } : connection, now);
-    return `${!!rows.length}:${health.eligible}:${health.stale}:${resetPriority(rows,now)}:${health.score}`;
+    const reset = resetPriority(rows,now);
+    const safe = health.eligible && rows.length >= 2 && rows.every(row =>
+      getQuotaRemainingPercentage(row) > 10 && Date.parse(row.resetAt) > now &&
+      !(connection.quotaEst?.[row.key] <= now + 3600000));
+    return {rows,reset,safe,signature:`${!!rows.length}:${health.eligible}:${health.stale}:${reset}:${health.score}`};
   };
   let winner = selected, baseline;
   for (const other of candidates) {
-    if (other === selected || (other.priority || 999) !== (selected.priority || 999) ||
-        (active.get(other.id) || 0) !== (active.get(selected.id) || 0)) continue;
+    if (other === selected || (active.get(other.id) || 0) !== (active.get(selected.id) || 0)) continue;
+    const samePriority = (other.priority || 999) === (selected.priority || 999);
+    const smart = smartNewSession && provider === 'codex';
+    if (!samePriority && !smart) continue;
     const ms = average(provider, requestedModel, other.id, now);
     if (ms == null || ms >= best) continue;
     baseline ??= quota(selected);
-    if (quota(other) !== baseline) continue;
+    const peer = quota(other);
+    if (!samePriority || peer.signature !== baseline.signature) {
+      // Cross ordinal priority only for a meaningful improvement with comparable headroom.
+      if (!smart || original-ms < Math.max(500,original*.2) || !baseline.safe || !peer.safe ||
+          peer.reset !== baseline.reset || peer.rows.length !== baseline.rows.length) continue;
+      if (!baseline.rows.every(row => peer.rows.some(r => r.key === row.key &&
+          getQuotaRemainingPercentage(r) >= getQuotaRemainingPercentage(row)-5))) continue;
+    }
     best = ms;
     winner = other;
   }

@@ -377,6 +377,7 @@ export class CodexExecutor extends BaseExecutor {
     let attempt = 0;
     while (true) {
       const result = await super.execute(args);
+      const headersAt = Date.now();
       const peek = await this._peekSseTransientError(result.response, args.clientRequestedStreaming === false);
       if (peek.timeoutError) {
         result.response = errorResponse(HTTP_STATUS.GATEWAY_TIMEOUT, peek.timeoutError.message);
@@ -385,6 +386,7 @@ export class CodexExecutor extends BaseExecutor {
       if (!peek.matched) {
         // Replace body with re-assembled stream (prefix bytes already read + rest)
         if (peek.replacementBody) {
+          result.codexTiming = {headersAt, firstChunkAt:peek.firstChunkAt, releasedAt:Date.now()};
           result.response = new Response(peek.replacementBody, {
             status: result.response.status,
             statusText: result.response.statusText,
@@ -430,6 +432,7 @@ export class CodexExecutor extends BaseExecutor {
     let text = "";
     let bufferedHandshakes = 0;
     const holdStartedAt = Date.now();
+    let firstChunkAt = null;
     let matched = null;
     let message = null;
     let accountFallback = false;
@@ -450,6 +453,7 @@ export class CodexExecutor extends BaseExecutor {
           }
           break;
         }
+        firstChunkAt ??= Date.now();
         chunks.push(value);
         const decoded = decoder.decode(value, { stream: true });
         text += decoded;
@@ -527,7 +531,7 @@ export class CodexExecutor extends BaseExecutor {
         return upstreamReader?.cancel(reason);
       },
     });
-    return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody };
+    return { matched: null, message: null, accountFallback: false, startupOverload: false, replacementBody, firstChunkAt };
   }
 
   // Parse Codex usage_limit_reached to extract precise resetsAtMs; fallback to default otherwise

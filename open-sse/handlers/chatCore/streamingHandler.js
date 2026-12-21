@@ -129,16 +129,24 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
 export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, headersAt, timing, onSample, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
   const streamDetailId = `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
 
-  const onStreamComplete = (contentObj, usage, firstByteAt, { firstTextAt, completed, failed = false } = {}) => {
+  const onStreamComplete = (contentObj, usage, firstByteAt, { firstTextAt, firstToolAt, completed, failed = false } = {}) => {
     if (timing) timing.streamFailed = failed;
     const elapsed = at => at == null ? null : Math.max(0, at - requestStartTime);
     const latency = {
       prepare: timing?.prepare, upstream: timing?.upstream, route: timing?.route,
       headers: elapsed(headersAt), firstByte: elapsed(firstByteAt), firstText: elapsed(firstTextAt),
+      ...(provider === 'codex' && firstToolAt != null && {firstTool:elapsed(firstToolAt)}),
+      ...(timing?.codexTiming && {
+        upstreamHeaders:elapsed(timing.codexTiming.headersAt),
+        upstreamChunk:elapsed(timing.codexTiming.firstChunkAt),
+        bootstrap:Math.max(0,timing.codexTiming.releasedAt - timing.codexTiming.headersAt),
+      }),
       ttft: elapsed(firstTextAt ?? firstByteAt ?? Date.now()),
       total: Date.now() - requestStartTime
     };
-    if (completed && latency.firstText != null) onSample?.(latency.firstText);
+    // Keep TTFT/visible text metrics unchanged. Only successful output informs account selection.
+    const firstOutput = latency.firstTool ?? latency.firstText;
+    if (completed && !failed && firstOutput != null) onSample?.(firstOutput);
     const safeContent = contentObj?.content || "[Empty streaming response]";
     const safeThinking = contentObj?.thinking || null;
 

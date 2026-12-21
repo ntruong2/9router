@@ -308,6 +308,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     }
     let decision;
     let runwayPeers;
+    let smartNewSession = false;
     let peers = availableConnections;
     if (balanceImageLoad) {
       decision = { selected: availableConnections[0], reason: "image-load-balanced" };
@@ -321,6 +322,8 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         ? getRecommendedConnection(leastShared, now, model, providerId) : null;
       decision = { selected: pinned || recommended || leastShared[0], reason: pinned ? "session-pinned" : "session-assigned" };
       const strategy = settings.providerStrategies?.[providerId]?.fallbackStrategy || settings.fallbackStrategy;
+      smartNewSession = providerId === 'codex' && !pinnedSessionId && !preferredConnectionId &&
+        !excludeSet.size && !!recommended && strategy !== 'round-robin';
       if (providerId==='codex' && !pinned && persistentKey && chatRequest && settings.smartQuotaUse===true && strategy!=='round-robin') {
         runwayPeers=candidates;
       }
@@ -339,7 +342,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       decision = selectQuotaAccount(availableConnections, providerId, model, settings);
     }
     const selected = chatRequest && !preferred && !pinned && !balanceImageLoad && decision.reason !== 'round-robin'
-      ? breakLatencyTie(decision.selected, peers, providerId, model, requestedModel, sessionLoad.active, now)
+      ? breakLatencyTie(decision.selected, peers, providerId, model, requestedModel, sessionLoad.active, now, smartNewSession)
       : decision.selected;
     const connection=runwayPeers ? preferRunway(selected,runwayPeers,model,now) : selected;
     if (connection!==selected) decision.reason='session-quota-forecast';
@@ -370,12 +373,12 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       ? reserveImageSlot(imageLoad, connection.id, { maxConcurrent: imageLimit })
       : undefined;
 
-    let firstText;
+    let firstOutput;
     return {
       releaseChatSlot,
-      reportOutcome: status => observeAttempt(providerId,requestedModel,connection.id,{status,ms:firstText}),
+      reportOutcome: status => observeAttempt(providerId,requestedModel,connection.id,{status,ms:firstOutput}),
       onSessionUsage,
-      onStreamLatency: chatRequest ? ms => { firstText=ms; recordLatency(providerId, requestedModel, connection.id, ms); } : undefined,
+      onStreamLatency: chatRequest ? ms => { firstOutput=ms; recordLatency(providerId, requestedModel, connection.id, ms); } : undefined,
       releaseImageSlot,
       authType: connection.authType,
       apiKey: connection.apiKey,

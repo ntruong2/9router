@@ -90,6 +90,7 @@ export function createSSEStream(options = {}) {
   let accumulatedThinking = "";
   let ttftAt = null;
   let firstTextAt = null;
+  let firstToolAt = null;
   let completed = false;
   let failed = false;
   const observe = (chunk, event = chunk?.type) => {
@@ -98,6 +99,13 @@ export function createSSEStream(options = {}) {
     if (chunk.error || event === 'error' || event === 'response.failed' || event === 'response.incomplete') failed = true;
     if (event === 'response.completed' || event === 'response.done' || event === CLAUDE_MESSAGE_STOP ||
         chunk.choices?.[0]?.finish_reason === 'stop' || candidate?.finishReason === 'STOP') completed = true;
+    if (provider === 'codex' && firstToolAt === null && firstTextAt === null) {
+      const toolStart = event === 'response.output_item.added' &&
+        (chunk.item?.type === 'function_call' || chunk.item?.type === 'custom_tool_call') && chunk.item.name;
+      const toolDelta = (event === 'response.function_call_arguments.delta' || event === 'response.custom_tool_call_input.delta') &&
+        typeof chunk.delta === 'string' && chunk.delta.length;
+      if (toolStart || toolDelta) firstToolAt = Date.now();
+    }
     if (firstTextAt !== null) return;
     const text = event === 'response.output_text.delta' ? chunk.delta :
       chunk.choices?.[0]?.delta?.content ?? chunk.delta?.text ?? candidate?.content?.parts?.find?.(p => !p?.thought && p?.text)?.text;
@@ -157,7 +165,7 @@ export function createSSEStream(options = {}) {
       onStreamComplete({
         content: accumulatedContent,
         thinking: accumulatedThinking
-      }, finalUsage, ttftAt, { firstTextAt, completed: completed && !failed,
+      }, finalUsage, ttftAt, { firstTextAt, ...(firstToolAt != null && {firstToolAt}), completed: completed && !failed,
         failed: failed || (targetFormat === FORMATS.OPENAI_RESPONSES && !completed) });
     }
   };

@@ -73,6 +73,45 @@ it.each(['codex', 'claude'])('reads a 500-account %s pool once for selection and
   expect(mocks.getSettings).not.toHaveBeenCalled();
 });
 
+it('prefers a consistently faster Codex peer only for a new smart session with comparable quota',async()=>{
+  const {recordLatency}=await import('@/shared/services/streamLatency.js');
+  const now=Date.now();
+  const quota=p=>({fetchedAt:new Date(now-500).toISOString(),quotas:['session','weekly'].map(key=>({key,remainingPercentage:p,resetAt:new Date(now+7200000).toISOString()}))});
+  const rows=['baseline','quicker'].map((id,i)=>({id,provider:'codex',isActive:true,priority:i+1,smartQuotaSnapshot:quota(80-i)}));
+  mocks.getProviderConnections.mockResolvedValue(rows);
+  const pick=async(sessionId,settings={})=>{
+    const c=await getProviderCredentials('codex',null,'speed-test',{sessionId,reserveChatSlot:true,settings:{sessionPin:{codex:true},smartQuotaUse:true,...settings}});
+    c.releaseChatSlot();return c.connectionId;
+  };
+  for(let i=0;i<3;i++) for(const r of rows) recordLatency('codex','speed-test',r.id,r.priority===1?5000:2700);
+  expect(await pick(undefined)).toBe('baseline');
+  rows[1].smartQuotaSnapshot=quota(45);
+  expect(await pick('quota-guard')).toBe('baseline');
+  const {clearProviderSessionPin}=await import('@/sse/services/auth.js');
+  await clearProviderSessionPin('codex','quota-guard');
+  rows[1].smartQuotaSnapshot=quota(79);
+  for (const [id,settings] of [['rr',{fallbackStrategy:'round-robin'}],['manual',{smartQuotaUse:false}]]) {
+    expect(await pick(id,settings)).toBe('baseline');
+    await clearProviderSessionPin('codex',id);
+  }
+  rows[1].quotaEst={session:now+60000};
+  expect(await pick('depleting')).toBe('baseline');
+  await clearProviderSessionPin('codex','depleting');
+  delete rows[1].quotaEst;
+  expect(await pick('new-chat')).toBe('quicker');
+  for(let i=0;i<8;i++) recordLatency('codex','speed-test','quicker',15000);
+  expect(await pick('new-chat')).toBe('quicker');
+  await clearProviderSessionPin('codex','new-chat');
+  expect(await pick('next-chat')).toBe('baseline');
+  await clearProviderSessionPin('codex','next-chat');
+  for(let i=0;i<8;i++) recordLatency('codex','speed-test','quicker',4600);
+  expect(await pick('small-gap')).toBe('baseline');
+  await clearProviderSessionPin('codex','small-gap');
+  for(let i=0;i<8;i++) recordLatency('codex','speed-test','quicker',2500);
+  expect(await pick('recovered')).toBe('quicker');
+  await clearProviderSessionPin('codex','recovered');
+});
+
 it('only breaks chat ties with three recent samples for the same model', async () => {
   const { recordLatency } = await import('@/shared/services/streamLatency.js');
   const rows = ['slow','fast'].map(id => ({id,provider:'codex',isActive:true,priority:1}));

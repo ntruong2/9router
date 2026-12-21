@@ -77,6 +77,14 @@ afterEach(() => {
 });
 
 describe("Codex SSE bootstrap buffering", () => {
+  it('separates the wait for the first wire chunk from the buffered SSE handshake', async () => {
+    vi.useFakeTimers();
+    const start=Date.now();
+    mockUpstream(timedSseResponse([[80,created],[540,outputAdded],[600,completed]]));
+    const result=await new CodexExecutor().execute(ARGS);
+    expect(result.codexTiming).toEqual({headersAt:start,firstChunkAt:start+80,releasedAt:start+540});
+    expect(await result.response.text()).toBe(created+outputAdded+completed);
+  });
   it("returns 503 after one attempt when overload precedes any output", async () => {
     const executor = new CodexExecutor();
     executor.config = { ...executor.config, retry: { 503: { attempts: 3, delayMs: 0 } } };

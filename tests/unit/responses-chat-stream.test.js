@@ -52,11 +52,11 @@ it('recognizes visible text and STOP inside an Antigravity response', async () =
   await new Response(new Response(`data: ${JSON.stringify(input)}\n\n`).body.pipeThrough(transform)).text();
   expect(done.mock.calls[0][3]).toMatchObject({firstTextAt:expect.any(Number), completed:true});
 });
-it.each(['text','tool','truncated','failed'])('separates stream timings for %s', async kind => {
+it.each(['text','tool','mixed','truncated','failed','tool-failed','tool-truncated'])('separates stream timings for %s', async kind => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
   try {
     const onSample = vi.fn();
-    const timing = {prepare:10,upstream:90};
+    const timing = {prepare:10,upstream:90,codexTiming:{headersAt:1040,firstChunkAt:1060,releasedAt:1100}};
     const {onStreamComplete} = buildOnStreamComplete({provider:'codex', model:'test', body:{}, requestStartTime:1000, headersAt:1100, timing, onSample});
     const t = createSSETransformStreamWithLogger(FORMATS.OPENAI_RESPONSES, FORMATS.OPENAI, 'codex', null,null,'test',null,{},onStreamComplete);
     const result = new Response(t.readable).text();
@@ -64,18 +64,20 @@ it.each(['text','tool','truncated','failed'])('separates stream timings for %s',
     const send = async (at,data) => { clock.mockReturnValue(at); await writer.write(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)); };
     await send(1200,{type:'response.created',response:{id:'r'}});
     await send(1300,{type:'response.reasoning_summary_text.delta',delta:'thinking'});
-    if (kind !== 'tool') await send(1500,{type:'response.output_text.delta',delta:'hello'});
-    else await send(1500,{type:'response.function_call_arguments.delta',delta:'{}'});
-    if (kind === 'failed') await send(1600,{type:'response.failed',response:{error:{message:'fixture'}}});
-    else if (kind !== 'truncated') await send(1600,{type:'response.completed',response:{}});
+    const tool=kind.startsWith('tool');
+    if (tool || kind==='mixed') await send(1400,{type:'response.function_call_arguments.delta',delta:'{}'});
+    if (!tool) await send(1500,{type:'response.output_text.delta',delta:'hello'});
+    if (kind.endsWith('failed')) await send(1600,{type:'response.failed',response:{error:{message:'fixture'}}});
+    else if (!kind.endsWith('truncated')) await send(1600,{type:'response.completed',response:{}});
     await writer.close();
     await result;
-    expect(timing.streamFailed).toBe(['failed','truncated'].includes(kind));
+    expect(timing.streamFailed).toBe(/failed|truncated/.test(kind));
     const {latency} = saveRequestDetail.mock.calls.at(-1)[0];
-    expect(latency).toMatchObject({prepare:10, upstream:90});
-    expect(latency).toMatchObject({headers:100,firstByte:200,firstText:kind==='tool'?null:500,ttft:kind==='tool'?200:500});
-    if (kind==='text') expect(onSample).toHaveBeenCalledWith(500);
-    else expect(onSample).not.toHaveBeenCalled();
+    expect(latency).toMatchObject({prepare:10, upstream:90,upstreamHeaders:40,upstreamChunk:60,bootstrap:60});
+    expect(latency).toMatchObject({headers:100,firstByte:200,firstText:tool?null:500,ttft:tool?200:500});
+    if (timing.streamFailed) expect(onSample).not.toHaveBeenCalled();
+    else expect(onSample).toHaveBeenCalledExactlyOnceWith(kind==='text'?500:400);
+    if (tool || kind==='mixed') expect(latency.firstTool).toBe(400);
   } finally { clock.mockRestore(); }
 });
 it('accounts for usage before a client can close on DONE without waiting for EOF', async () => {
