@@ -168,6 +168,8 @@ export default function LoginPage() {
   const ssoAvailable = samlAvailable || oidcAvailable;
 
   const passwordAvailable = authMode === "password" || authMode === "both" || !ssoAvailable;
+  const localDev = process.env.NODE_ENV === "development" && typeof window !== "undefined" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && window.location.port !== "20139";
 
   const shellClass = `${spaceGrotesk.variable} ${plexMono.variable} font-[family-name:var(--font-landing-sans)] min-h-screen flex items-center justify-center bg-[#050505] p-4 relative overflow-hidden text-white`;
 
@@ -304,6 +306,13 @@ export default function LoginPage() {
                   <TealButton type="submit" loading={loading} disabled={retryAfter > 0}>
                     {retryAfter > 0 ? `Wait ${retryAfter}s` : "Login"}
                   </TealButton>
+
+                  {localDev && (
+                    <TealButton type="button" variant="secondary" disabled={loading}
+                      onClick={() => window.location.assign("http://localhost:20139/dashboard/providers/codex")}>
+                      DevTest Login
+                    </TealButton>
+                  )}
 
                   {hasPassword === false && (
                     <p className="text-xs text-center text-amber-400">

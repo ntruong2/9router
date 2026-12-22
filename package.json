@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "next dev --port 20127",
+    "dev:test": "node scripts/devtest.mjs",
     "dev:webpack": "next dev --webpack --port 20127",
     "build": "next build --webpack",
     "postbuild": "node scripts/copy-standalone-assets.mjs",
