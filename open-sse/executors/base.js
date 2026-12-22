@@ -5,6 +5,18 @@ import { dbg } from "../utils/debugLog.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 
+// Header names are case-insensitive, but object keys are not: fetch joins "Accept" and
+// "accept" into one "a, b" value, so an override must replace every spelling of its name.
+function applyHeaderOverrides(headers, overrides) {
+  for (const [name, value] of Object.entries(overrides)) {
+    const key = name.toLowerCase();
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === key) delete headers[existing];
+    }
+    headers[name] = value;
+  }
+}
+
 /**
  * BaseExecutor - Base class for provider executors
  */
@@ -130,7 +142,7 @@ export class BaseExecutor {
       const transformedBody = this.transformRequest(model, body, stream, credentials);
       const headers = this.buildHeaders(credentials, stream, url, model, transformedBody);
       // User per-provider override wins over registry headers (blocked names filtered at the API)
-      if (providerOverrides?.headers) Object.assign(headers, providerOverrides.headers);
+      if (providerOverrides?.headers) applyHeaderOverrides(headers, providerOverrides.headers);
 
       if (!retryAttemptsByUrl[urlIndex]) retryAttemptsByUrl[urlIndex] = 0;
 
