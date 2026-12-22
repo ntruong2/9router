@@ -2017,7 +2017,6 @@ export default function ProviderDetailPage() {
           isOpen={showBulkImportCodex}
           onClose={() => setShowBulkImportCodex(false)}
           onSuccess={fetchConnections}
-          proxyPools={proxyPools}
         />
       )}
 
