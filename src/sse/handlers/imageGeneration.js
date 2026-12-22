@@ -24,27 +24,6 @@ const imageIdempotency = globalThis[Symbol.for("9router.imageIdempotency")] ||= 
 const IMAGE_IDEMPOTENCY_TTL_MS = 10 * 60 * 1000;
 const IMAGE_IDEMPOTENCY_MAX_ENTRIES = 200;
 
-function recordImageRequestUsage({ provider, model, connectionId, apiKey, endpoint, usage, startedAt }) {
-  if (!usage || typeof usage !== "object") return;
-  const promptTokens = usage.prompt_tokens;
-  const completionTokens = usage.completion_tokens;
-  if (!Number.isSafeInteger(promptTokens) || promptTokens < 0 ||
-      !Number.isSafeInteger(completionTokens) || completionTokens < 0) {
-    return;
-  }
-
-  saveRequestUsage({
-    provider,
-    model,
-    connectionId: connectionId || undefined,
-    apiKey: apiKey || undefined,
-    endpoint: endpoint || null,
-    tokens: usage,
-    status: "success",
-    ...(startedAt ? { latency: { total: Date.now() - startedAt } } : {}),
-  }).catch(() => {});
-}
-
 async function readJsonBody(request) {
   try {
     return { body: await request.json() };
@@ -308,9 +287,23 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
     body = prepared.body;
   }
 
+  // Counts every generated image, with token counts only when the provider reported them.
+  function recordUsage(tokens = {}, connectionId) {
+    return saveRequestUsage({
+      provider, model, connectionId, apiKey: apiKey || undefined, endpoint, tokens, status: "success",
+      ...(startedAt ? { latency: { total: Date.now() - startedAt } } : {}),
+    }).catch(() => log.warn("IMAGE", "Failed to save image usage"));
+  }
+
   // noAuth providers — no credential needed
   if (NO_AUTH_PROVIDERS.has(provider)) {
-    const result = await handleImageGenerationCore({ body, modelInfo: { provider, model }, credentials: null, binaryOutput });
+    const result = await handleImageGenerationCore({
+      body,
+      modelInfo: { provider, model },
+      credentials: null,
+      binaryOutput,
+      onRequestSuccess: recordUsage,
+    });
     if (result.success) return result.response;
     return errorResponse(result.status || HTTP_STATUS.BAD_GATEWAY, result.error || "Image generation failed");
   }
@@ -389,18 +382,8 @@ async function handleSingleModelImage(body, modelStr, { wantsStream, binaryOutpu
           testStatus: "active"
         });
       },
-      onUsage: (usage) => {
-        recordImageRequestUsage({
-          provider,
-          model,
-          connectionId: credentials.connectionId,
-          apiKey,
-          endpoint,
-          usage,
-          startedAt,
-        });
-      },
-      onRequestSuccess: async () => {
+      onRequestSuccess: async (tokens) => {
+        await recordUsage(tokens, credentials.connectionId);
         await clearAccountError(credentials.connectionId, credentials, model);
         // Cookies that rotate on use (Clerk `__client`) are mutated in place by
         // the executor — persist the new value so the chain does not drift.

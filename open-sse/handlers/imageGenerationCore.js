@@ -3,7 +3,7 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { getExecutor } from "../executors/index.js";
 import { getImageAdapter } from "./imageProviders/index.js";
-import { urlToBase64 } from "./imageProviders/_base.js";
+import { readImageUsage, urlToBase64 } from "./imageProviders/_base.js";
 
 function serializeRequestBody(requestBody) {
   if (typeof FormData !== "undefined" && requestBody instanceof FormData) return requestBody;
@@ -27,18 +27,6 @@ function serializeRequestBody(requestBody) {
  * @param {function} [options.onUsage] - Receives exact provider-reported usage when available
  * @returns {Promise<{ success: boolean, response: Response, status?: number, error?: string }>}
  */
-// Adapters without a streaming usage hook can still report the provider's token
-// usage from the final JSON (adapter.extractUsage → { prompt_tokens, completion_tokens }).
-async function reportAdapterUsage(adapter, responseBody, onUsage) {
-  if (!onUsage || typeof adapter.extractUsage !== "function") return;
-  try {
-    const usage = adapter.extractUsage(responseBody);
-    if (usage) await onUsage(usage);
-  } catch {
-    // usage is best-effort; never fail the image request over it
-  }
-}
-
 export async function handleImageGenerationCore({
   body,
   modelInfo,
@@ -63,6 +51,24 @@ export async function handleImageGenerationCore({
       HTTP_STATUS.BAD_REQUEST,
       `Provider '${provider}' does not support image generation`
     );
+  }
+
+  async function reportSuccess(tokens) {
+    if (tokens) await onUsage?.(tokens);
+    await onRequestSuccess?.(tokens);
+  }
+
+  async function normalizeResult(raw) {
+    const normalized = adapter.normalize(raw, body.prompt);
+    const result = normalized.created && Array.isArray(normalized.data) ? normalized : raw;
+    // Some adapters return a prompt-only placeholder when no image was generated.
+    const hasImage = Array.isArray(result?.data) && result.data.some((item) => item?.b64_json || item?.url);
+    if (hasImage && !raw.error && !raw.response?.error) {
+      const usage = readImageUsage(raw.usageMetadata ?? raw.response?.usageMetadata ?? raw.usage);
+      // An adapter can refine valid counters (Gemini bills thinking as output).
+      await reportSuccess(usage ? { ...usage.tokens, ...adapter.extractUsage?.(raw) } : undefined);
+    }
+    return result;
   }
 
   // Executor-delegating adapters: skip manual URL/headers/body, use the proven executor flow
@@ -99,10 +105,7 @@ export async function handleImageGenerationCore({
           const keepalive = setInterval(progress, 10000);
           try {
             const responseBody = await promise;
-            if (onRequestSuccess) await onRequestSuccess();
-            await reportAdapterUsage(adapter, responseBody, onUsage);
-            const normalized = adapter.normalize(responseBody, body.prompt);
-            const finalBody = (normalized.created && Array.isArray(normalized.data)) ? normalized : responseBody;
+            const finalBody = await normalizeResult(responseBody);
             send("done", finalBody);
           } catch (error) {
             const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
@@ -128,10 +131,7 @@ export async function handleImageGenerationCore({
 
     try {
       const responseBody = await execPromise;
-      if (onRequestSuccess) await onRequestSuccess();
-      await reportAdapterUsage(adapter, responseBody, onUsage);
-      const normalized = adapter.normalize(responseBody, body.prompt);
-      const finalBody = (normalized.created && Array.isArray(normalized.data)) ? normalized : responseBody;
+      const finalBody = await normalizeResult(responseBody);
 
       if (binaryOutput) {
         const first = finalBody.data?.[0];
@@ -265,7 +265,7 @@ export async function handleImageGenerationCore({
             return;
           }
           const parsed = await adapter.parseResponse(res, {
-            headers, log, streamToClient: true, onRequestSuccess, onUsage, url, requestBody, model, body,
+            headers, log, streamToClient: true, onRequestSuccess: reportSuccess, url, requestBody, model, body,
           });
           const reader = parsed?.sseResponse?.body?.getReader();
           if (!reader) {
@@ -347,14 +347,13 @@ export async function handleImageGenerationCore({
         headers,
         log,
         streamToClient,
-        onRequestSuccess,
-        onUsage,
+        onRequestSuccess: reportSuccess,
         url,
         requestBody,
         model,
         body,
       });
-      // Codex streaming case: returns an SSE Response directly
+      // The stream reports success only after receiving a final image.
       if (parsed?.sseResponse) {
         return { success: true, response: parsed.sseResponse };
       }
@@ -365,14 +364,7 @@ export async function handleImageGenerationCore({
     return createErrorResult(HTTP_STATUS.BAD_GATEWAY, parseError.message || `Invalid response from ${provider}`);
   }
 
-  if (onRequestSuccess) await onRequestSuccess();
-  if (!adapter.parseResponse) await reportAdapterUsage(adapter, parsed, onUsage);
-
-  // Normalize → OpenAI-compatible shape
-  const normalized = adapter.normalize(parsed, body.prompt);
-
-  // Already in OpenAI shape? skip re-normalize
-  const finalBody = (normalized.created && Array.isArray(normalized.data)) ? normalized : parsed;
+  const finalBody = await normalizeResult(parsed);
 
   // Binary output: decode first b64_json (or fetch url) into raw bytes
   if (binaryOutput) {

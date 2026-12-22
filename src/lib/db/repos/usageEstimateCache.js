@@ -64,6 +64,25 @@ function* range(db, start, end, high, onlyZero) {
   }
 }
 
+function adjust(row, rateFor, estimateImage) {
+  if (row.cost || !row.provider || !row.model || (row.parts && !row.parts.unknownPrices) ||
+      !(row.promptTokens > 0 || row.completionTokens > 0)) return;
+  const rate = rateFor(row.provider,row.model,row.tokens.service_tier);
+  if (rate && !rate.input && !rate.output && !rate.cached && !rate.cache_creation) return;
+  return {estimate:estimateImage(row,rate),image:rate?.imageInput!=null,count:1};
+}
+
+// One key's rows with the same price adjustments as the shared report, uncached.
+export function usageRowsForKey(db, start, apiKey, estimateImage) {
+  let rateFor;
+  return db.all(`SELECT ${columns} FROM usageHistory WHERE apiKey=? AND timestamp>=? ORDER BY timestamp,id`,[apiKey,start])
+    .map(raw => {
+      const row = compact(raw);
+      row.adjustment = adjust(row,(...args) => (rateFor ??= usageRateSnapshot(db,getCatalogPricing))(...args),estimateImage);
+      return row;
+    });
+}
+
 // Keep full counters only for the recent lastUsed overlay and sliding windows.
 // Older days retain grouped adjustments, not one record per request.
 export function usageWindow(db, start, dayKey, estimateImage, limit=LIMIT) {
@@ -89,21 +108,16 @@ export function usageWindow(db, start, dayKey, estimateImage, limit=LIMIT) {
   }
   const high = db.get('SELECT max(id) AS id FROM usageHistory')?.id ?? 0;
   let lookup;
-  function adjustmentFor(row) {
-    if (row.cost || !row.provider || !row.model || (row.parts && !row.parts.unknownPrices) ||
-        !(row.promptTokens > 0 || row.completionTokens > 0)) return;
-    const tier = row.tokens.service_tier;
-    const rateKey = JSON.stringify([row.provider,row.model,tier]);
+  function rateFor(provider, model, tier) {
+    const rateKey = JSON.stringify([provider,model,tier]);
     if (!state.rates.has(rateKey)) {
       lookup ??= usageRateSnapshot(db,getCatalogPricing);
-      state.rates.set(rateKey,lookup(row.provider,row.model,tier));
+      state.rates.set(rateKey,lookup(provider,model,tier));
       state.bytes += 512 + 2*(rateKey.length + JSON.stringify(state.rates.get(rateKey) ?? null).length);
     }
-    const rate = state.rates.get(rateKey);
-    if (rate && !rate.input && !rate.output && !rate.cached && !rate.cache_creation) return;
-    const estimate = estimateImage(row,rate);
-    return {estimate,image:rate?.imageInput!=null,count:1};
+    return state.rates.get(rateKey);
   }
+  const adjustmentFor = row => adjust(row,rateFor,estimateImage);
   function add(raw) {
     const row = compact(raw);
     const adjustment = adjustmentFor(row);

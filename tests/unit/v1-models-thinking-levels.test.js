@@ -25,6 +25,7 @@ it('shares only successful public OpenCode discovery, rechecking local settings 
   try {
     const list = async () => (await buildModelsList(['llm'])).map(m => m.id);
     expect(await list()).not.toContain('oc/fixture-free');
+    vi.advanceTimersByTime(31000);
     const results = await Promise.all([list(),list()]);
     for (const ids of results) expect(ids).toContain('oc/fixture-free');
     expect(await list()).toContain('oc/fixture-free');
@@ -32,14 +33,12 @@ it('shares only successful public OpenCode discovery, rechecking local settings 
     db.getProviderConnections.mockResolvedValue([{...conn,providerSpecificData:{enabledModels:['big-pickle']}}]);
     expect(await list()).not.toContain('oc/fixture-free');
     db.getProviderConnections.mockResolvedValue([conn]);
-    vi.advanceTimersByTime(61000);
-    let finish;
-    fetchModels.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const stale = await Promise.all([list(),list()]);
-    expect(stale[0]).toContain('oc/fixture-free');
+    vi.advanceTimersByTime(301000);
+    fetchModels.mockResolvedValueOnce(new Response(null,{status:503}));
+    const kept = await Promise.all([list(),list()]);
+    for (const ids of kept) expect(ids).toContain('oc/fixture-free');
     expect(fetchModels).toHaveBeenCalledTimes(3);
-    finish(new Response(null,{status:503}));
-    await vi.advanceTimersByTimeAsync(300000);
+    vi.advanceTimersByTime(31000);
     fetchModels.mockResolvedValueOnce(Response.json({data:[{id:'new-free'}]}));
     expect(await list()).toContain('oc/new-free');
     expect(fetchModels).toHaveBeenCalledTimes(4);

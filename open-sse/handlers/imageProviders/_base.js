@@ -53,6 +53,32 @@ export async function inputUrlToBase64(url) {
   return dataUri.slice(dataUri.indexOf(",") + 1);
 }
 
+const isTokenCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+// Keep the original payload for API responses, but persist only verified counters.
+export function readImageUsage(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const input = raw.input_tokens ?? raw.prompt_tokens ?? raw.promptTokenCount;
+  const output = raw.output_tokens ?? raw.completion_tokens ?? raw.candidatesTokenCount;
+  if (!isTokenCount(input) || !isTokenCount(output)) return null;
+
+  const tokens = { prompt_tokens: input, completion_tokens: output };
+  const total = raw.total_tokens ?? raw.totalTokenCount ?? (input + output);
+  const cached = raw.input_tokens_details?.cached_tokens ?? raw.prompt_tokens_details?.cached_tokens ?? raw.cachedContentTokenCount;
+  const reasoning = raw.output_tokens_details?.reasoning_tokens ?? raw.completion_tokens_details?.reasoning_tokens ?? raw.thoughtsTokenCount;
+  if (isTokenCount(total)) tokens.total_tokens = total;
+  if (isTokenCount(cached)) tokens.cached_tokens = cached;
+  if (isTokenCount(reasoning)) tokens.reasoning_tokens = reasoning;
+  // Image input is priced separately from text; keep the split only when it adds up.
+  const details = raw.input_tokens_details;
+  if (isTokenCount(details?.image_tokens) && details.image_tokens + details.text_tokens === input) {
+    tokens.image_input_tokens = details.image_tokens;
+    const hits = details.cached_tokens_details?.image_tokens;
+    if (isTokenCount(hits)) tokens.cached_image_tokens = hits;
+  }
+  return { reported: raw, tokens };
+}
+
 export function nowSec() {
   return Math.floor(Date.now() / 1000);
 }

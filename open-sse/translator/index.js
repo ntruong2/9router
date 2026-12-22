@@ -11,7 +11,10 @@ import { ensureStreamToolCallIds } from "../utils/streamHelpers.js";
 import { AntigravityExecutor } from "../executors/antigravity.js";
 import { PROVIDERS } from "../providers/index.js";
 import { CLAUDE_SYSTEM_PROMPT } from "../config/appConstants.js";
+import opencode from "../providers/registry/opencode.js";
+import { getCapabilitiesForModel } from "../providers/capabilities.js";
 import { ROLE, GEMINI_ROLE } from "./schema/roles.js";
+import { RESPONSES_NAMESPACES } from "./schema/blocks.js";
 
 // Registry for translators. Lazy-init guards against circular-import order:
 // translator modules call register() (side-effect) before this module's body runs.
@@ -74,7 +77,7 @@ function dropInjectedClaudeCodePrompt(body) {
   if (body.system.length === 0) delete body.system;
 }
 
-export function translateRequest(sourceFormat, targetFormat, model, body, stream = true, credentials = null, provider = null, reqLogger = null, stripList = [], connectionId = null, clientTool = null) {
+export function translateRequest(sourceFormat, targetFormat, model, body, stream = true, credentials = null, provider = null, reqLogger = null, stripList = [], connectionId = null, clientTool = null, claudeBinding = null) {
   ensureInitialized();
   let result = body;
   // Role the client actually ended on, before any translator drops an emptied turn.
@@ -108,8 +111,13 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
 
   const translationOptions = {
     preserveCacheControl: targetFormat === FORMATS.OPENAI && !!PROVIDERS[provider]?.quirks?.preserveCacheControl,
+    // Real output ceiling for this provider+model, threaded to the Claude→OpenAI
+    // leg so adjustMaxTokens caps at it instead of the conservative 64000 default
+    // (mirrors openai-to-claude). Undefined falls back to that default.
+    modelMaxOutput: getCapabilitiesForModel(provider, model).maxOutput || undefined,
   };
 
+  let responsesTools;
   // If same format, skip translation steps
   if (sourceFormat !== targetFormat) {
     // Direct route: if a translator is registered for this exact source:target
@@ -118,12 +126,15 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
     const directFn = requestRegistry.get(`${sourceFormat}:${targetFormat}`);
     if (directFn) {
       result = directFn(model, result, stream, credentials, translationOptions);
+      if (!result) return null;
     } else {
       // Step 1: source -> openai (if source is not openai)
       if (sourceFormat !== FORMATS.OPENAI) {
         const toOpenAI = requestRegistry.get(`${sourceFormat}:${FORMATS.OPENAI}`);
         if (toOpenAI) {
           result = toOpenAI(model, result, stream, credentials, translationOptions);
+          if (!result) return null;
+          if (sourceFormat === FORMATS.OPENAI_RESPONSES) responsesTools = result;
           // Log OpenAI intermediate format
           reqLogger?.logOpenAIRequest?.(result);
         }
@@ -166,7 +177,7 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   // Final step: prepare request for Claude format endpoints
   if (targetFormat === FORMATS.CLAUDE) {
     const apiKey = credentials?.accessToken || credentials?.apiKey || null;
-    result = prepareClaudeRequest(result, provider, apiKey, connectionId, credentials?.rawHeaders, clientSessionId);
+    result = prepareClaudeRequest(result, provider, apiKey, connectionId, credentials?.rawHeaders, clientSessionId, claudeBinding);
     if (Array.isArray(result?.messages)) result.messages = ensureTrailingUserTurn(result.messages, clientLastRole);
   }
 
@@ -192,6 +203,12 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   //   }
   // }
 
+  // Keep Responses metadata through provider renames without replacing their aliases.
+  if (result && responsesTools) {
+    const namespaces = responsesTools._toolNameMap?.get(RESPONSES_NAMESPACES);
+    if (namespaces) (result._toolNameMap ??= new Map()).set(RESPONSES_NAMESPACES, namespaces);
+    if (responsesTools._customToolNames) result._customToolNames = responsesTools._customToolNames;
+  }
   return result;
 }
 
@@ -213,6 +230,12 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
     return [restoreToolNames(decloakStreamChunk(chunk, state?.toolNameMap), state?.toolNameMap)];
   }
 
+  // Restore OpenCode names once, before custom tool detection and argument validation.
+  let outputNameMap = state?.toolNameMap;
+  if (state?.provider === opencode.id && outputNameMap?.size) {
+    chunk = restoreToolNames(chunk, outputNameMap);
+    outputNameMap = null;
+  }
   let results = [chunk];
   let openaiResults = null; // Store OpenAI intermediate results
 
@@ -224,7 +247,7 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
   if (directFn) {
     const converted = directFn(chunk, state);
     const directResults = converted ? (Array.isArray(converted) ? converted : [converted]) : [];
-    return restoreToolNames(directResults, state?.toolNameMap);
+    return restoreToolNames(directResults, outputNameMap);
   }
 
   // Step 1: target -> openai (if target is not openai)
@@ -255,7 +278,7 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
     }
   }
 
-  results = restoreToolNames(results, state?.toolNameMap);
+  results = restoreToolNames(results, outputNameMap);
 
   // Attach OpenAI intermediate results for logging
   if (openaiResults && sourceFormat !== FORMATS.OPENAI && targetFormat !== FORMATS.OPENAI) {
@@ -350,7 +373,7 @@ import "./response/claude-to-openai.js";
 import "./response/openai-to-claude.js";
 import "./response/gemini-to-openai.js";
 import "./response/openai-to-antigravity.js";
-import "./response/openai-responses.js";
+export { responsesToolCalls } from "./response/openai-responses.js";
 import "./response/kiro-to-openai.js";
 import "./response/cursor-to-openai.js";
 import "./response/ollama-to-openai.js";
