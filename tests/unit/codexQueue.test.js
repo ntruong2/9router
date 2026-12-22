@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseEmails, restoreQueue, transition } from '../../src/app/(dashboard)/dashboard/providers/[id]/codexQueue.js';
+import { parseEmails, restoreOptions, restoreQueue, transition } from '../../src/app/(dashboard)/dashboard/providers/[id]/codexQueue.js';
 
 const initial = transition(restoreQueue(null), { type: 'load', emails: parseEmails('a@example.org\nb@example.org') });
 const active = transition(initial, { type: 'start', id: 1 });
@@ -45,4 +45,17 @@ it('restarts a failed OAuth attempt without accepting its late success', () => {
   expect(retry.attempt).toBe(2);
   expect(transition(retry, { type: 'result', id: 1, email: 'a@example.org' })).toBe(retry);
   expect(transition(retry, { type: 'result', id: 2, email: 'a@example.org' }).rows[0].status).toBe('connected');
+});
+
+it('goes on to the next account only after a matching result', () => {
+  const next = transition(active, { type: 'result', id: 1, email: 'a@example.org', nextId: 2 });
+  expect(next.attempt).toBe(2);
+  expect(next.rows.map(row => row.status)).toEqual(['connected', 'pending']);
+  expect(transition(next, { type: 'result', id: 2, email: 'b@example.org', nextId: 3 }).attempt).toBeNull();
+  expect(transition(active, { type: 'result', id: 1, email: 'b@example.org', nextId: 2 }).attempt).toBeNull();
+});
+
+it('keeps the chosen proxy across a reload', () => {
+  expect(restoreOptions('{"autoNext":false,"proxyPoolId":"p1"}')).toEqual({ autoNext: false, proxyPoolId: 'p1' });
+  for (const value of [null, '{', '{"proxyPoolId":5}']) expect(restoreOptions(value)).toEqual({ autoNext: true, proxyPoolId: '' });
 });

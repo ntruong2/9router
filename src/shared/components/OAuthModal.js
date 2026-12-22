@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Modal, Button, Input } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
-import { codexResult } from "./codexResult";
+import { codexResult, queuedAuthUrl } from "./codexResult";
 
 // Providers using the dynamic-port local callback proxy.
 // Browser OAuth: popup → auto callback → auto exchange → poll-status.
@@ -401,6 +401,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const data = await res.json();
       if (queued && !isOpenRef.current) return;
       if (!res.ok) throw new Error(data.error);
+
+      if (queued && data.authUrl) data.authUrl = queuedAuthUrl(data.authUrl, queueEmail);
 
       // Codex: start proxy with server-side session (auto-exchange) + fallback to channels
       let codexProxyActive = false;

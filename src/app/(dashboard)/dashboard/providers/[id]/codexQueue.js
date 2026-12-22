@@ -27,6 +27,16 @@ export function restoreQueue(json) {
   }
 }
 
+/** Settings kept with the list: a reload must not quietly drop the chosen proxy. */
+export function restoreOptions(json) {
+  try {
+    const { autoNext, proxyPoolId } = JSON.parse(json);
+    return { autoNext: autoNext !== false, proxyPoolId: typeof proxyPoolId === 'string' ? proxyPoolId : '' };
+  } catch {
+    return { autoNext: true, proxyPoolId: '' };
+  }
+}
+
 export function transition(queue, event) {
   const { rows, attempt } = queue;
   const current = rows.find(row => row.status === 'pending');
@@ -36,8 +46,10 @@ export function transition(queue, event) {
     if (event.type === 'restart') return { ...queue, attempt: event.nextId };
     if (event.type === 'pause') return paused(rows);
     if (event.type !== 'result') return queue;
-    return event.email?.trim().toLowerCase() === current.email
-      ? update('connected') : { ...paused(rows), mismatch: true };
+    if (event.email?.trim().toLowerCase() !== current.email) return { ...paused(rows), mismatch: true };
+    const next = update('connected');
+    // nextId asks to go straight on to the following account.
+    return event.nextId && next.rows.some(row => row.status === 'pending') ? { ...next, attempt: event.nextId } : next;
   }
   switch (event.type) {
     case 'load': return paused(event.emails.map(email => ({ email, status: 'pending' })));

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Button, Modal, OAuthModal } from "@/shared/components";
-import { parseEmails, restoreQueue, transition } from "./codexQueue";
+import { parseEmails, restoreOptions, restoreQueue, transition } from "./codexQueue";
 import { translate } from "@/i18n/runtime";
 
 const PLACEHOLDER = `[
@@ -25,6 +25,7 @@ function normalizeToArray(parsed) {
 }
 
 const STORAGE_KEY = "codex.emailQueue.v1";
+const OPTIONS_KEY = "codex.emailQueue.options.v1";
 const labels = { pending: "Đang chờ", connected: "Đã kết nối", skipped: "Đã bỏ qua" };
 
 function readQueue() {
@@ -35,34 +36,63 @@ function readQueue() {
   }
 }
 
-export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
+function readOptions() {
+  try {
+    return restoreOptions(sessionStorage.getItem(OPTIONS_KEY));
+  } catch {
+    return restoreOptions(null);
+  }
+}
+
+export default function BulkImportCodexModal({ isOpen, onClose, onSuccess, proxyPools = [] }) {
   const [queue, dispatch] = useReducer(transition, null, readQueue);
   const { rows, attempt, mismatch } = queue;
   const [emailMode, setEmailMode] = useState(rows.length > 0);
   const [emailError, setEmailError] = useState(false);
   const [storageError, setStorageError] = useState(false);
+  const [options, setOptions] = useState(readOptions);
+  const [proxyFailed, setProxyFailed] = useState([]);
+  const { autoNext, proxyPoolId } = options;
+  const activePools = proxyPools.filter(pool => pool.isActive === true);
+  const proxyMissing = !!proxyPoolId && !activePools.some(pool => pool.id === proxyPoolId);
   const nextId = useRef(0);
   const current = rows.find(row => row.status === "pending");
-  const onCodexResult = useCallback(({ email }) => {
-    dispatch({ type: "result", id: attempt, email });
+  const currentEmail = current?.email;
+  const onCodexResult = useCallback(async ({ email, connectionId }) => {
+    dispatch({ type: "result", id: attempt, email, nextId: autoNext ? ++nextId.current : undefined });
+    // Only the account that was asked for: a mismatch may be one already set up.
+    if (proxyPoolId && email?.trim().toLowerCase() === currentEmail) {
+      try {
+        const res = await fetch(`/api/providers/${connectionId}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ proxyPoolId }),
+        });
+        if (!res.ok) throw new Error();
+      } catch {
+        setProxyFailed(list => [...list, currentEmail]);
+      }
+    }
     onSuccess?.();
-  }, [attempt, onSuccess]);
+  }, [attempt, autoNext, currentEmail, onSuccess, proxyPoolId]);
 
   useEffect(() => {
     try {
       if (rows.length) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
       else sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
       setStorageError(false);
     } catch {
       setStorageError(true);
     }
-  }, [rows]);
+  }, [rows, options]);
 
   const loadEmails = (event) => {
     event.preventDefault();
     const field = event.currentTarget.elements.emails;
     try {
       dispatch({ type: "load", emails: parseEmails(field.value) });
+      setProxyFailed([]);
       setEmailError(false);
     } catch {
       if (field.value.includes("----")) field.value = "";
@@ -146,6 +176,27 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
       {emailMode ? (
         <div className="flex flex-col gap-3 text-sm">
           {storageError && <p role="alert">Không lưu được tiến độ trong tab. Đóng cửa sổ có thể mất danh sách.</p>}
+          {proxyFailed.length > 0 && (
+            <p role="alert" className="text-amber-600 break-all">Đã kết nối nhưng chưa gán được proxy: {proxyFailed.join(", ")}. Gán lại bằng nút Proxy ở từng tài khoản.</p>
+          )}
+          {(!rows.length || current) && (
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-col gap-1">
+                Proxy cho cả danh sách
+                <select value={proxyPoolId} onChange={(e) => setOptions({ ...options, proxyPoolId: e.target.value })}
+                  className="w-full rounded border border-accent/30 bg-sidebar p-2">
+                  <option value="">Không gán proxy</option>
+                  {proxyMissing && <option value={proxyPoolId}>Proxy đã chọn không còn hoạt động</option>}
+                  {activePools.map(pool => <option key={pool.id} value={pool.id}>{pool.name}</option>)}
+                </select>
+              </label>
+              {proxyMissing && <p role="alert" className="text-amber-600">Proxy đã chọn đang tắt hoặc đã bị xoá. Chọn proxy khác để tiếp tục.</p>}
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={autoNext} onChange={(e) => setOptions({ ...options, autoNext: e.target.checked })} />
+                Tự mở tài khoản tiếp theo khi kết nối xong
+              </label>
+            </div>
+          )}
           {!rows.length ? (
             <form onSubmit={loadEmails} className="flex flex-col gap-3">
               <label htmlFor="codex-emails">Mỗi dòng một email. Không nhập mật khẩu, khóa 2FA hoặc OTP.</label>
@@ -170,7 +221,7 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
               </ul>
               <div className="flex flex-wrap gap-2">
                 {current && <>
-                  <Button onClick={() => dispatch({ type: "start", id: ++nextId.current })}>{mismatch ? "Thử lại" : "Tiếp tục với OpenAI"}</Button>
+                  <Button disabled={proxyMissing} onClick={() => dispatch({ type: "start", id: ++nextId.current })}>{mismatch ? "Thử lại" : "Tiếp tục với OpenAI"}</Button>
                   <Button variant="secondary" onClick={() => dispatch({ type: "skip" })}>Bỏ qua</Button>
                 </>}
                 <Button variant="ghost" onClick={() => dispatch({ type: "load", emails: [] })}>Xóa danh sách</Button>
@@ -242,4 +293,5 @@ BulkImportCodexModal.propTypes = {
   isOpen: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   onSuccess: PropTypes.func,
+  proxyPools: PropTypes.arrayOf(PropTypes.shape({ id: PropTypes.string, name: PropTypes.string, isActive: PropTypes.bool })),
 };
