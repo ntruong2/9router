@@ -11,8 +11,12 @@ it('prioritizes alerts, then low windows, then enabled counts without changing s
   expect(list[3].windows[0].remaining).toBe(80);
   expect(groupPools([{...list[0],slow:1}]).visible).toHaveLength(1);
 });
+it('names quota windows like the Quota Tracker',()=>{
+  expect(['session (5h)','weekly (7d)','premium_interactions','chat','gpt-5.5'].map(key=>windowLabel(key))).toEqual(['5h','Weekly','Premium interactions','Chat','gpt-5.5']);
+  expect([windowLabel('session','codex'),windowLabel('session','other')]).toEqual(['5h','Session']);
+});
 it('formats known quota windows and preserves unknown model names',()=>{
-  expect(['gemini_session','claude_gpt_session','gemini_weekly','custom-x'].map(windowLabel)).toEqual(['Gemini (5h)','Claude & GPT (5h)','Gemini (Weekly)','custom-x']);
+  expect(['gemini_session','claude_gpt_session','gemini_weekly','custom-x'].map(key=>windowLabel(key))).toEqual(['Gemini (5h)','Claude & GPT (5h)','Gemini (Weekly)','custom-x']);
 });
 import {historyPage,sortModels,filterAccounts,filterSessions} from '@/app/(dashboard)/dashboard/usage/components/speedFilters.js';
 

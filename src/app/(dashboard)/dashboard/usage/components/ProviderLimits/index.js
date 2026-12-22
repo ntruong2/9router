@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { Fragment, useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import ProviderIcon from "@/shared/components/ProviderIcon";
 import QuotaTable from "./QuotaTable";
@@ -1324,10 +1324,11 @@ export default function ProviderLimits() {
             <option value="expiring" disabled={!expiringFirst && !hasQuotaReset}>Expiring first</option>
           </select>
           </div>
-          <Button variant="ghost" className="qt-clear" title="Clear filters" aria-label="Clear filters" disabled={providerFilter==='all' && accountFilter==='all'} onClick={clearFilters}>
+          {(providerFilter!=='all' || accountFilter!=='all') && <Button variant="ghost" className="qt-clear" title="Clear filters" aria-label="Clear filters"
+            onClick={() => { clearFilters(); document.getElementById('quota-provider')?.focus(); }}>
             <span className="qt-long">Clear filters</span>
             <svg className="qt-short" aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4h18l-7 8v7l-4 2v-9zM17 15l5 5m0-5-5 5"/></svg>
-          </Button>
+          </Button>}
           </div>
           <button type="button" className="qt-settings rounded-lg text-text-secondary hover:bg-surface-2" aria-expanded={showMobileSettings}
             aria-controls="quota-limits quota-toggles" onClick={()=>setShowMobileSettings(open=>!open)}>
@@ -1337,6 +1338,7 @@ export default function ProviderLimits() {
             <span aria-hidden="true" className={`material-symbols-outlined text-[16px] ${showMobileSettings?'rotate-180':''}`}>expand_more</span>
           </button>
           <div id="quota-limits" className="qt-group qt-end qt-limits">
+          {providerFilter !== "all" && <span className="qt-limits-title">Max at once per account</span>}
           {providerFilter !== "all" && (
             <label className="qt-control lg-inset" title="Maximum concurrent requests per account (empty = unlimited)">
               <span className="material-symbols-outlined text-[14px]">speed</span>
@@ -1437,6 +1439,8 @@ export default function ProviderLimits() {
             <span className="qt-long">Background</span><span className="qt-short" aria-hidden="true">BG sync</span>
           </button>
 
+          {/* Left of the line: every provider. Right of it: only the selected one. */}
+          {providerFilter !== "all" && <span aria-hidden="true" className="qt-sep" />}
           {providerFilter !== "all" && (
             <button
               type="button"
@@ -1446,13 +1450,13 @@ export default function ProviderLimits() {
               title={`Keep each ${providerLabel(providerFilter)} session on one account until failover`}
             >
               <span className="material-symbols-outlined text-[14px]">push_pin</span>
-              <span>Pin: {sessionPin[providerFilter] === true ? 'ON' : 'OFF'}</span>
+              <span>Pin</span>
             </button>
           )}
 
           {providerFilter !== 'all' && [['groupSessions','Group','group_work'],['adaptiveConcurrency','Adaptive','tune']].map(([key,label,icon])=>
             <button key={key} type="button" className="qt-control lg-inset" aria-label={key==='groupSessions'?'Group sessions':'Adaptive limit'}
-              title={key==='groupSessions' ? 'Group sessions on healthy accounts' : 'Adaptive limit: halve the limit after 3 overloads in a minute'}
+              title={key==='groupSessions' ? (sessionPin[providerFilter]===true ? 'Group sessions on healthy accounts' : 'Turn on Pin first to group sessions on healthy accounts') : 'Adaptive limit: halve the limit after 3 overloads in a minute'}
               disabled={savingFlag || (key==='groupSessions' && sessionPin[providerFilter]!==true)}
               aria-pressed={!!routingFlags[key]?.[providerFilter]} onClick={()=>toggleRoutingFlag(key,providerFilter)}>
               <span aria-hidden="true" className="material-symbols-outlined">{icon}</span>{label}
@@ -1592,7 +1596,10 @@ export default function ProviderLimits() {
                     </div>
                     <div className="min-w-0">
                       <h3 className="text-sm font-medium text-text-main [overflow-wrap:anywhere]">
-                        {getConnectionLabel(conn) || providerLabel(conn.provider)}
+                        {/* Long emails break before the @ rather than mid-domain. */}
+                        {(getConnectionLabel(conn) || providerLabel(conn.provider)).split(/(?=@)/).map((part, i) => (
+                          <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>
+                        ))}
                       </h3>
                       <div className="mt-0.5 flex min-h-5 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-text-muted @[440px]:gap-x-2">
                         {getConnectionLabel(conn) && <span>{providerLabel(conn.provider)}</span>}
@@ -1610,7 +1617,7 @@ export default function ProviderLimits() {
                       )}
                       {sessionLoad && (
                         <span title="Active requests / limit" className={`tabular-nums ${sessionLoad.overloaded ? "font-semibold text-amber-700 dark:text-amber-300" : "text-text-muted"}`}>
-                          {sessionLoad.activeRequests}/{sessionLoad.maxConcurrent ?? "∞"} active
+                          {sessionLoad.activeRequests}/{sessionLoad.maxConcurrent ?? "∞"} requests
                           {sessionLoad.overloaded && " · At capacity"}
                           {sessionLoad.ewmaLatencyMs > 0 && ` · ${Math.round(sessionLoad.ewmaLatencyMs)}ms avg`}
                           {sessionLoad.recentErrors > 0 && ` · ${sessionLoad.recentErrors} recent error${sessionLoad.recentErrors === 1 ? "" : "s"}`}

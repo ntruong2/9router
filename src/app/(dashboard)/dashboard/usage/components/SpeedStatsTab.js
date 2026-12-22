@@ -11,6 +11,8 @@ import './speed.css';
 import ProviderIcon from '@/shared/components/ProviderIcon';
 import { SegmentedControl } from "@/shared/components";
 import { SPEED_RATING_THRESHOLDS } from "@/shared/services/speedStats.js";
+import { AI_PROVIDERS } from "@/shared/constants/providers";
+import { getColorClasses } from "./ProviderLimits/QuotaTable";
 
 const PERIODS = [
   { value: "1h", label: "1h" },
@@ -19,7 +21,9 @@ const PERIODS = [
   { value: "7d", label: "7D" },
 ];
 const REFRESH_MS = 30_000;
-const sections = ['Overview','Models','Accounts','Sessions','History'].map(value=>({value,label:value}));
+// The page tabs above already have an "Overview".
+const sections = ['Overview','Models','Accounts','Sessions','History'].map(value=>({value,label:value==='Overview'?'Summary':value}));
+const providerName = id => AI_PROVIDERS[id]?.name || id;
 
 const initialLimits = {accounts:10,models:10,reliability:5,providers:5,sessions:10};
 const appIcons = new Map(Object.entries({OpenCode:'opencode', 'Codex CLI':'codex', 'Claude Code':'claude', Cursor:'cursor', Cline:'cline', Antigravity:'antigravity'}));
@@ -48,6 +52,19 @@ function RatingBadge({ rating }) {
   return <Badge size="sm" dot variant={({smooth:'success',normal:'warning',slow:'error'})[rating] || 'default'}>{style.label}</Badge>;
 }
 
+function PoolWindow({provider, quota}) {
+  const label = windowLabel(quota.key, provider);
+  const left = Math.round(quota.remaining);
+  const colors = getColorClasses(left);
+  return <span className="col-span-full grid min-w-0 grid-cols-[8.75rem_minmax(0,1fr)_4rem] items-center gap-2 lg:col-span-1">
+    <span className="truncate" title={label}>{label}</span>
+    <span role="progressbar" aria-label={`${label} remaining`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={left} className={`h-1 overflow-hidden rounded-full ${colors.bgLight}`}>
+      <span className={`block h-full rounded-full ${colors.bg}`} style={{width:`${left}%`}}/>
+    </span>
+    <strong className={`text-right font-semibold ${colors.text}`}>{left}% left</strong>
+  </span>;
+}
+
 function OverviewStatus({data}) {
   const {resources, pools, byAccount} = data;
   const risk = pools?.filter(p=>p.emptySoon>0 || p.slow>0) ?? [];
@@ -57,14 +74,14 @@ function OverviewStatus({data}) {
       <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-text-main"><span aria-hidden="true" className="material-symbols-outlined text-[16px] text-primary">speed</span>Worker resources</h3>
       {resources ? <div className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
         <span>CPU <strong>{resources.cpuPct==null?'—':resources.cpuPct.toFixed(1)+'%'}</strong></span>
-        <span>RSS <strong>{Math.round(resources.rssBytes/1048576)} MiB</strong></span>
-        <span>Loop p95 <strong>{resources.loop?.samples?resources.loop.p95.toFixed(1)+' ms':'—'}</strong></span>
+        <span>Memory <strong>{Math.round(resources.rssBytes/1048576)} MiB</strong></span>
+        <span title="How long the server's event loop lags, sampled over the last minute">Event loop p95 <strong>{resources.loop?.samples?resources.loop.p95.toFixed(1)+' ms':'—'}</strong></span>
       </div> : 'No resource samples yet.'}
     </div>
     <div className="sm:border-l sm:border-border sm:pl-4">
       <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-text-main"><span aria-hidden="true" className="material-symbols-outlined text-[16px] text-primary">notifications_active</span>Alerts</h3>
       {!risk.length && !flagged && (pools?.some(p=>p.measured) ? 'No current quota or speed alerts.' : 'Waiting for quota samples.')}
-      {risk.map(p=><p key={p.provider} className="text-amber-800 dark:text-amber-300"><strong>{p.provider}</strong> · {[p.emptySoon>0 && `${p.emptySoon} may run out within 1h`,p.slow>0 && `${p.slow} with median TTFT ≥ 10s`].filter(Boolean).join(' · ')}</p>)}
+      {risk.map(p=><p key={p.provider} className="text-amber-800 dark:text-amber-300"><strong>{providerName(p.provider)}</strong> · {[p.emptySoon>0 && `${p.emptySoon} may run out within 1h`,p.slow>0 && `${p.slow} with median TTFT ≥ 10s`].filter(Boolean).join(' · ')}</p>)}
       {flagged>0 && <p className="text-amber-800 dark:text-amber-300">Slower than model baseline: {flagged} {flagged===1?'account':'accounts'}</p>}
     </div>
   </Card>;
@@ -209,32 +226,23 @@ export default function SpeedStatsTab() {
       {section==='Overview' && data && <OverviewStatus data={data}/>}
       {section==='Overview' && data && <details {...disclosure('performance')} className="lg-surface rounded-[18px] px-4 py-1 text-xs text-text-secondary open:pb-4">
           <summary className="cursor-pointer py-2 font-medium text-text-primary">Performance details</summary>
-        <div className="flex flex-wrap items-start gap-x-5 gap-y-1 text-xs text-text-secondary">
-          {data?.resources && <details {...disclosure('resources')} className="min-w-0 open:w-full">
-            <summary className="cursor-pointer py-2 font-medium text-text-primary">Worker resources</summary>
-            <div className="flex flex-wrap gap-x-5 gap-y-2 pb-2 tabular-nums">
-          <span>CPU {data.resources.cpuPct == null ? '—' : `${data.resources.cpuPct.toFixed(1)}%`}</span>
-          <span>RSS {Math.round(data.resources.rssBytes/1048576)} MiB</span>
+        {data.resources && <div className="flex flex-wrap gap-x-5 gap-y-2 py-2 tabular-nums">
           <span title="Timer delay sampled every 250 ms while Speed is active">Event loop (60s) {data.resources.loop?.samples
             ? `P50 ${data.resources.loop.p50.toFixed(1)} · P95 ${data.resources.loop.p95.toFixed(1)} · Max ${data.resources.loop.max.toFixed(1)} ms (${data.resources.loop.samples} samples)`
             : 'Collecting samples…'}</span>
           <span>HTTP connections {data.resources.connections ?? '—'}</span>
-
-              {live && <span>{live.attempts} chat attempts since {new Date(live.since).toLocaleString()}</span>}
-            </div>
-          </details>}
-          {data?.cacheSavings && <details {...disclosure('savings')} className="min-w-0 open:w-full">
-            <summary className="cursor-pointer py-2 font-medium text-text-primary">Cache savings</summary>
-            <div className="flex flex-wrap gap-x-5 gap-y-2 pb-2 tabular-nums">
-          <strong className="text-text-primary">Cached input: {data.cacheSavings.cached.toLocaleString()} tokens</strong>
-          <span>Estimated read savings {data.cacheSavings.usd == null ? '—' : `$${data.cacheSavings.usd.toFixed(4)}`}</span>
-          <span>Pricing coverage {fmtPct(data.cacheSavings.cached ? data.cacheSavings.priced/data.cacheSavings.cached : null)} of cached tokens in timed samples</span>
-
-            </div>
-          </details>}
-          {overall?.requests>0 && <span className="py-2 sm:ml-auto">{overall.requests} requests · {overall.streamed} streamed</span>}
-        </div>
-        {overall?.p50UpstreamMs != null && <div className="text-xs text-text-secondary">
+          {live && <span>{live.attempts} chat attempts since {new Date(live.since).toLocaleString()}</span>}
+          {overall?.requests>0 && <span>{overall.requests} requests · {overall.streamed} streamed</span>}
+        </div>}
+        {data.cacheSavings && <div className="py-2">
+          <h3 className="mb-2 font-semibold text-text-primary">Cache savings</h3>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 tabular-nums">
+            <span>Cached input: {data.cacheSavings.cached.toLocaleString()} tokens</span>
+            <span>Estimated read savings {data.cacheSavings.usd == null ? '—' : `$${data.cacheSavings.usd.toFixed(4)}`}</span>
+            <span>Pricing coverage {fmtPct(data.cacheSavings.cached ? data.cacheSavings.priced/data.cacheSavings.cached : null)} of cached tokens in timed samples</span>
+          </div>
+        </div>}
+        {overall?.p50UpstreamMs != null && <div className="py-2 text-xs text-text-secondary">
           <h3 className="mb-2 font-semibold text-text-primary">Stream timing · median per stage</h3>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[["Routing incl. retries",overall.p50RouteMs],["Preparation",overall.p50PrepareMs],["Upstream executor",overall.p50UpstreamMs],["Headers to text",overall.p50AfterHeadersMs]].map(([label,ms]) => (
@@ -258,16 +266,16 @@ export default function SpeedStatsTab() {
           </div>
           <div className="overflow-x-auto">
             <table className="speed-table w-full min-w-[760px] text-left text-xs">
-              <thead className="bg-bg-subtle text-[10px] uppercase tracking-wider text-text-muted">
+              <thead className="bg-bg-subtle text-[11px] text-text-secondary">
                 <tr>
                   <th className="px-4 py-2">Model</th>
-                  <th className="px-3 py-2 text-right">Req</th>
+                  <th className="px-3 py-2 text-right">Requests</th>
                   <th className="px-3 py-2 text-right">TTFT p50</th>
                   <th className="px-3 py-2 text-right">TTFT p90</th>
                   <th className="px-3 py-2 text-right">Total p50</th>
                   <th className="px-3 py-2 text-right">Output</th>
                   <th className="px-3 py-2 text-right">Context p50</th>
-                  <th className="px-3 py-2 text-right">Cache</th>
+                  <th className="px-3 py-2 text-right">Cached input</th>
                   <th className="px-4 py-2">Rating</th>
                 </tr>
               </thead>
@@ -278,9 +286,11 @@ export default function SpeedStatsTab() {
                       className="cursor-pointer border-t border-border/60 hover:bg-bg-hover"
                       onClick={() => setExpanded(expanded === row.key ? null : row.key)}
                     >
-                      <td className="max-w-[260px] truncate px-4 py-2 font-medium text-text-primary" title={row.key}>
-                        <button type="button" aria-expanded={expanded===row.key} className="text-left"><span aria-hidden="true" className="material-symbols-outlined mr-1 align-middle text-[14px] text-text-muted">{expanded === row.key ? "expand_more" : "chevron_right"}</span>
-                        {row.key}
+                      <td className="px-4 py-2 font-medium text-text-primary">
+                        <button type="button" aria-expanded={expanded===row.key} title={row.key} className="flex items-center gap-2 text-left">
+                          <span aria-hidden="true" className="material-symbols-outlined text-text-muted" style={{fontSize:16}}>{expanded === row.key ? "expand_more" : "chevron_right"}</span>
+                          <ProviderIcon providerId={row.provider} size={18} alt="" className="shrink-0 rounded" fallbackText={row.provider.slice(0,2).toUpperCase()}/>
+                          <span className="min-w-0"><span className="block">{row.model}</span><span className="block text-[11px] font-normal text-text-secondary">{providerName(row.provider)}</span></span>
                         </button>
                       </td>
                       <td data-label="Requests" className="px-3 py-2 text-right tabular-nums">{row.requests}</td>
@@ -297,11 +307,11 @@ export default function SpeedStatsTab() {
                         <td colSpan={9} className="px-4 py-3">
                           <div className="grid gap-4 md:grid-cols-2">
                             <div>
-                              <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">Last {row.recent.length} requests (TTFT)</p>
+                              <p className="mb-2 text-xs font-semibold text-text-secondary">Last {row.recent.length} requests (TTFT)</p>
                               <RecentBars recent={row.recent} />
                             </div>
                             <div>
-                              <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-text-muted">TTFT by context size</p>
+                              <p className="mb-2 text-xs font-semibold text-text-secondary">TTFT by context size</p>
                               <table className="w-full text-xs">
                                 <tbody>
                                   {row.byContext.map((b) => (
@@ -331,7 +341,7 @@ export default function SpeedStatsTab() {
 
       <div hidden={section!=='History'}><CodexHistory active={section==='History'} revision={revision}/></div>
       {section==='Accounts' && !!(data?.byAccount?.length || data?.health?.length) && <div className="flex flex-wrap items-center gap-2 text-sm">
-        <input type="search" className={`${field} flex-1 basis-48`} aria-label="Search accounts" placeholder="Name or email" value={accountQuery} onChange={e=>{setAccountQuery(e.target.value);resetAccounts();}}/>
+        <input type="search" className={`${field} flex-1 basis-48`} aria-label="Search accounts" placeholder="Search by name or email" value={accountQuery} onChange={e=>{setAccountQuery(e.target.value);resetAccounts();}}/>
         <label className="flex min-h-10 items-center gap-2"><input className="size-4 accent-primary" type="checkbox" checked={slowOnly} onChange={e=>{setSlowOnly(e.target.checked);resetAccounts();}}/>Slow or flagged</label>
         {(accountQuery || slowOnly) && <button type="button" className="min-h-10 px-2 text-text-secondary" onClick={()=>{setAccountQuery('');setSlowOnly(false);resetAccounts();}}>Clear</button>}
         {!accounts.length && !health.length && <p role="status" className="w-full text-text-secondary">No matching accounts.</p>}
@@ -344,7 +354,7 @@ export default function SpeedStatsTab() {
         <div className="overflow-x-auto"><table className="speed-table w-full min-w-[640px] text-left text-xs tabular-nums">
           <thead className="bg-bg-subtle text-text-secondary"><tr>{['Account','Model','Score / 100','Active / limit','Est. depletion'].map((title,i)=><th key={title} scope="col" className={`px-4 py-2 ${i>1?'text-right':''}`}>{title}</th>)}</tr></thead>
           <tbody className="divide-y divide-border text-text-primary">{health.slice(0,limits.reliability).map((row,i)=><tr key={i}>
-            <td className="max-w-[220px] truncate px-4 py-2" title={row.account}>{row.account}</td><td data-label="Model" className="px-4 py-2">{row.provider}/{row.model}</td>
+            <td className="max-w-[220px] truncate px-4 py-2 font-medium" title={row.account}>{row.account}</td><td data-label="Model" className="px-4 py-2">{row.model}<span className="block text-[11px] text-text-secondary">{providerName(row.provider)}</span></td>
             <td data-label="Score / 100" className="px-4 py-2 text-right">{row.score ?? '—'}</td><td data-label="Active / limit" className="px-4 py-2 text-right">{row.active} / {row.limit ?? '∞'}</td>
             <td data-label="Est. depletion" className="px-4 py-2 text-right">{row.minutes==null?'—':`${row.minutes} min`}</td>
           </tr>)}</tbody>
@@ -356,26 +366,31 @@ export default function SpeedStatsTab() {
         <Card padding="none" className="min-w-0 overflow-hidden">
           <div className="border-b border-border px-4 py-3">
             <h3 className="text-sm font-semibold text-text-primary">Quota by provider</h3>
-            <p className="mt-1 text-xs text-text-secondary">Current averages per window. Counts show fresh samples. Estimates cover the next 24 hours at recent usage rates.</p>
+            <p className="mt-1 text-xs text-text-secondary">Average quota left across each provider&apos;s active accounts.</p>
           </div>
           <div className="divide-y divide-border">
-            {visible.slice(0,limits.providers).map(pool => <details key={pool.provider} {...disclosure('pool:'+pool.provider)} className="px-4 py-1 text-xs tabular-nums text-text-secondary">
-              <summary className="cursor-pointer py-2"><span className="inline-flex w-[92%] flex-wrap items-center gap-x-3 gap-y-1 align-middle">
-                <strong className="min-w-20 break-all text-sm text-text-main sm:min-w-28">{pool.provider}</strong>
-                <span className="ml-auto sm:order-last">{pool.measured}/{pool.enabled} measured</span>
-                <span className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 max-sm:basis-full sm:max-w-[60%]">
-                  {pool.rank===0 && <strong className="text-amber-800 dark:text-amber-300">{pool.emptySoon>0?'Low forecast':'Slow'}</strong>}
-                  {pool.windows.length ? pool.windows.slice(0,2).map(w=><span key={w.key} className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere] sm:gap-2">{windowLabel(w.key)}<meter className="h-2 w-10 shrink-0 sm:w-16" min="0" max="100" low="20" high="40" optimum="100" value={w.remaining} aria-label={`${windowLabel(w.key)} remaining`}/><strong>{fmtPct(w.remaining/100)}</strong></span>) : 'No fresh quota samples.'}
-                  {pool.windows.length>2 && <span>+{pool.windows.length-2} more</span>}
+            {visible.slice(0,limits.providers).map(pool => <details key={pool.provider} {...disclosure('pool:'+pool.provider)} className="group px-4 text-xs tabular-nums text-text-secondary">
+              <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto_1.25rem] items-center gap-x-6 gap-y-2 py-3 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1fr)_3.5rem_5.5rem_1.25rem] [&::-webkit-details-marker]:hidden">
+                <span className="flex min-w-0 items-center gap-2">
+                  <ProviderIcon providerId={pool.provider} size={20} alt="" className="shrink-0 rounded" fallbackText={pool.provider.slice(0,2).toUpperCase()}/>
+                  <span className="min-w-0">
+                    <strong className="block text-sm font-semibold text-text-main [overflow-wrap:anywhere]">{providerName(pool.provider)}</strong>
+                    {pool.rank===0 && <span className="block font-medium text-amber-800 dark:text-amber-300">{pool.emptySoon>0?'Low forecast':'Slow'}</span>}
+                  </span>
                 </span>
-              </span></summary>
+                {pool.windows.length ? pool.windows.slice(0,2).map(w=><PoolWindow key={w.key} provider={pool.provider} quota={w}/>) : <span className="col-span-full lg:col-span-2">No fresh quota samples.</span>}
+                {pool.windows.length===1 && <span aria-hidden="true" className="hidden lg:block"/>}
+                <span className="col-span-full empty:hidden lg:col-span-1 lg:empty:block">{pool.windows.length>2 && `+${pool.windows.length-2} more`}</span>
+                <span className="col-start-2 row-start-1 text-right lg:col-auto lg:row-auto" title="Accounts with a fresh quota reading / active accounts">{pool.measured}/{pool.enabled} {pool.enabled===1?'account':'accounts'}</span>
+                <span aria-hidden="true" className="material-symbols-outlined col-start-3 row-start-1 text-text-muted transition-transform group-open:rotate-180 lg:col-auto lg:row-auto" style={{fontSize:18}}>expand_more</span>
+              </summary>
               <div className="space-y-2 pb-3">
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <span>Reset within 30 min with quota to spare: {pool.resetSoon}</span>
                 <span>First estimated depletion: {pool.forecastMinutes == null ? '—' : `${pool.forecastMinutes} min`}</span>
               </div>
               <div className="flex flex-wrap gap-x-5 gap-y-1">
-                {pool.windows.map(w=><span key={w.key} className="break-all">{windowLabel(w.key)} <strong className="text-text-primary">{fmtPct(w.remaining/100)}</strong> left ({w.count})</span>)}
+                {pool.windows.map(w=><span key={w.key} title={`Average of ${w.count} ${w.count===1?'account':'accounts'}`} className="[overflow-wrap:anywhere]">{windowLabel(w.key, pool.provider)} <strong className="text-text-primary">{fmtPct(w.remaining/100)}</strong> left</span>)}
               </div>
               {(pool.emptySoon > 0 || pool.slow > 0) && <div className="flex flex-wrap gap-x-4 font-medium text-amber-800 dark:text-amber-300">
                 {pool.emptySoon > 0 && <span>May run out within 1 hour: {pool.emptySoon}</span>}
@@ -389,8 +404,8 @@ export default function SpeedStatsTab() {
             <summary className="cursor-pointer py-3 font-medium">No fresh quota data ({missing.length} {missing.length===1?'provider':'providers'})</summary>
             <ul className="divide-y divide-border pb-2">
               {missing.map(pool=><li key={pool.provider} className="flex justify-between gap-2 py-2">
-                <span className="break-all text-text-main">{pool.provider}</span>
-                <span className="shrink-0 tabular-nums">0/{pool.enabled} measured</span>
+                <span className="text-text-main [overflow-wrap:anywhere]">{providerName(pool.provider)}</span>
+                <span className="shrink-0 tabular-nums">0/{pool.enabled} {pool.enabled===1?'account':'accounts'}</span>
               </li>)}
             </ul>
           </details>}
@@ -398,33 +413,33 @@ export default function SpeedStatsTab() {
       )}
       {section==='Sessions' && data?.sessions && (
         <Card padding="none" className="min-w-0 overflow-hidden">
-          <div className="px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <SpeedHeading icon="push_pin" title={'Pinned sessions · '+data.sessions.length}>
-              Pins expire after 6 hours of inactivity. Switches and cached input cover the entire session. A dash means no cache data. Drops are changes from ≥80% to below 50% with at least 4,096 input tokens. Observed changes may be unrelated.
+              Pins expire after 6 hours of inactivity. Switches and cached input cover the entire session. Drops are changes from ≥80% to below 50% with at least 4,096 input tokens. Observed changes may be unrelated.
             </SpeedHeading>
-            <select className={`${field} mt-2`} aria-label="Filter sessions" value={sessionFilter} onChange={e=>{setSessionFilter(e.target.value);setLimits(old=>({...old,sessions:10}));}}>
+            <select className={field} aria-label="Filter sessions" value={sessionFilter} onChange={e=>{setSessionFilter(e.target.value);setLimits(old=>({...old,sessions:10}));}}>
               <option value="all">All sessions</option><option value="switches">Account switches</option><option value="cacheDrops">Cache drops</option>
             </select>
-            {!sessions.length && <p role="status" className="mt-2 text-xs text-text-secondary">{data.sessions.length?'No matching sessions.':'No active pins with a stable session ID.'}</p>}
+            {!sessions.length && <p role="status" className="w-full text-xs text-text-secondary">{data.sessions.length?'No matching sessions.':'No active pins with a stable session ID.'}</p>}
           </div>
           {sessions.slice(0,limits.sessions).map(pin=>(
             <details key={pin.session} {...disclosure('session:'+pin.session)} className="group border-t border-border text-xs tabular-nums open:bg-surface-2">
               <summary className="grid cursor-pointer list-none grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-4 py-3 hover:bg-surface-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_1fr_1fr_auto] [&::-webkit-details-marker]:hidden">
                 <span className="flex min-w-0 items-center gap-2 font-semibold">
                   {appIcons.has(pin.clientApp) ? <ProviderIcon providerId={appIcons.get(pin.clientApp)} size={18} alt="" className="shrink-0 rounded"/> : <span aria-hidden="true" className="material-symbols-outlined text-primary" style={{fontSize:18}}>apps</span>}
-                  <span className="min-w-0"><span className="block truncate">{pin.clientApp || 'Unknown'}</span><span className="block truncate font-mono text-[11px] font-normal text-text-secondary">{pin.session}</span></span>
+                  <span className="min-w-0"><span className="block truncate">{pin.clientApp || 'Unknown app'}</span><span className="block truncate font-mono text-[11px] font-normal text-text-secondary">{pin.session}</span></span>
                 </span>
                 <span className="col-span-2 row-start-2 truncate text-text-secondary md:col-span-1 md:row-auto" title={pin.account}>{pin.account}</span>
                 <span className="col-span-2 flex flex-wrap justify-between gap-2 md:contents">
-                  <span className={pin.switches?'text-amber-800 dark:text-amber-300':'text-text-secondary'}>Switches: {pin.switches}</span>
-                  <span>Cache: {fmtPct(pin.cacheRatio)}{pin.cacheDrops>0 && <strong className="ml-2 text-amber-800 dark:text-amber-300">Drops: {pin.cacheDrops}</strong>}</span>
+                  <span className={pin.switches?'text-amber-800 dark:text-amber-300':'text-text-secondary'}>{pin.switches===0?'No account switches':`${pin.switches} account ${pin.switches===1?'switch':'switches'}`}</span>
+                  <span>{pin.cacheRatio==null?'No cache data yet':`${fmtPct(pin.cacheRatio)} cached`}{pin.cacheDrops>0 && <span className="ml-2 text-amber-800 dark:text-amber-300">{pin.cacheDrops} {pin.cacheDrops===1?'drop':'drops'}</span>}</span>
                 </span>
                 <span aria-hidden="true" className="material-symbols-outlined col-start-2 row-start-1 justify-self-end group-open:rotate-180 md:col-auto md:row-auto" style={{fontSize:18}}>expand_more</span>
               </summary>
               <div className="flex flex-wrap gap-x-5 gap-y-2 px-4 pb-4 text-text-secondary [overflow-wrap:anywhere]">
-                <span>{pin.provider} · Session {pin.session}</span><span>{pin.account}</span>
-                <span>Last routed: {new Date(pin.updated).toLocaleString()}</span><span>Latest sample: {fmtPct(pin.lastCache)}</span>
-                {pin.cacheDrops>0 && <span>Last drop: {pin.changes?.join(', ') || 'no tracked change'}</span>}
+                <span>{providerName(pin.provider)}</span>
+                <span>Last routed: {new Date(pin.updated).toLocaleString()}</span><span>Latest request: {pin.lastCache==null?'—':`${fmtPct(pin.lastCache)} cached`}</span>
+                {pin.cacheDrops>0 && <span>Changed at last drop: {pin.changes?.join(', ') || 'nothing tracked'}</span>}
               </div>
             </details>
           ))}
@@ -439,11 +454,11 @@ export default function SpeedStatsTab() {
           </div>
           <div className="overflow-x-auto">
             <table className="speed-table w-full min-w-[640px] text-left text-xs">
-              <thead className="bg-bg-subtle text-[10px] uppercase tracking-wider text-text-muted">
+              <thead className="bg-bg-subtle text-[11px] text-text-secondary">
                 <tr>
                   <th className="px-4 py-2">Account</th>
                   <th className="px-3 py-2">Provider</th>
-                  <th className="px-3 py-2 text-right">Req</th>
+                  <th className="px-3 py-2 text-right">Requests</th>
                   <th className="px-3 py-2 text-right">TTFT p50</th>
                   <th className="px-3 py-2 text-right">TTFT p90</th>
                   <th className="px-3 py-2 text-right">Output</th>
@@ -455,9 +470,9 @@ export default function SpeedStatsTab() {
                 {accounts.slice(0,limits.accounts).map((row) => (
                   <tr key={row.connectionId} className="border-t border-border/60">
                     <td className="max-w-[240px] truncate px-4 py-2 font-medium text-text-primary" title={row.name}>{row.name}
-                      {row.slowModels?.length > 0 && <span className="block whitespace-normal break-words text-amber-800 dark:text-amber-300">Slower on {row.slowModels.join(', ')}</span>}
+                      {row.slowModels?.length > 0 && <span className="block whitespace-normal break-words text-amber-800 dark:text-amber-300">Slower on {row.slowModels.map(key=>key.slice(key.indexOf('/')+1)).join(', ')}</span>}
                     </td>
-                    <td data-label="Provider" className="px-3 py-2 text-text-muted">{row.provider}</td>
+                    <td data-label="Provider" className="px-3 py-2 text-text-secondary"><span className="flex items-center gap-2"><ProviderIcon providerId={row.provider} size={18} alt="" className="shrink-0 rounded" fallbackText={row.provider.slice(0,2).toUpperCase()}/>{providerName(row.provider)}</span></td>
                     <td data-label="Requests" className="px-3 py-2 text-right tabular-nums">{row.requests}</td>
                     <td data-label="TTFT p50" className="px-3 py-2 text-right tabular-nums">{fmtMs(row.p50TtftMs)}</td>
                     <td data-label="TTFT p90" className="px-3 py-2 text-right tabular-nums">{fmtMs(row.p90TtftMs)}</td>

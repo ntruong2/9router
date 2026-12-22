@@ -2,8 +2,17 @@ const windowLabels = new Map([
   ['gemini_session','Gemini (5h)'], ['gemini_weekly','Gemini (Weekly)'],
   ['claude_gpt_session','Claude & GPT (5h)'], ['claude_gpt_weekly','Claude & GPT (Weekly)'],
   ['session','Session'], ['weekly','Weekly'],
+  ['session (5h)','5h'], ['weekly (7d)','Weekly'],
+  ['spark_session','Spark (5h)'], ['spark_weekly','Spark (Weekly)'],
+  ['review_session','Review (5h)'], ['review_weekly','Review (Weekly)'],
 ]);
-export const windowLabel = key => windowLabels.get(key) ?? key;
+// Same names as the Quota Tracker. Plain API keys ("premium_interactions") become words; model names stay as they are.
+export function windowLabel(key, provider) {
+  if (provider === 'codex' && key === 'session') return '5h';
+  if (windowLabels.has(key)) return windowLabels.get(key);
+  if (!/^[a-z]+(_[a-z]+)*$/.test(key)) return key;
+  return key[0].toUpperCase() + key.slice(1).replaceAll('_',' ');
+}
 
 export function groupPools(pools) {
   const visible = [], missing = [];

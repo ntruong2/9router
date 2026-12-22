@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { formatResetTime, getRemainingPercentage } from "./utils";
+import { windowLabel } from "../speedFilters";
 
 const PAGE_SIZE = 10;
 
@@ -42,7 +43,7 @@ function formatResetTimeDisplay(resetTime) {
 /**
  * Get color classes based on remaining percentage
  */
-function getColorClasses(remainingPercentage) {
+export function getColorClasses(remainingPercentage) {
   if (remainingPercentage > 70) {
     return {
       text: "text-green-700 dark:text-green-400",
@@ -153,6 +154,10 @@ export default function QuotaTable({
           const name = imageCount == null ? quota.name : quota.name.replace(/ · \d+ used$/, '');
           const isUnlimited = quota.unlimited === true;
           const isCreditBalance = quota.isCreditBalance === true;
+          // Percent-only upstreams are scaled to a synthetic total, so "58 / 100" only
+          // repeats "42%" the other way round. Drop it and give the bar the room.
+          const percentOnly = compact && !isUnlimited && !isCreditBalance && !quota.unit &&
+            (quota.total === 100 || (antigravity && quota.total === 1000));
           const colors = isCreditBalance
             ? { text: "text-blue-600 dark:text-blue-400", bg: "bg-blue-500", bgLight: "bg-blue-500/10", emoji: "💰" }
             : getColorClasses(quota.colorPercentage ?? quota.remaining);
@@ -200,13 +205,13 @@ export default function QuotaTable({
           return (
             <div
               key={`${quota.name}-${quota.index}`}
-              className={`items-center hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${cellPad}`}
+              className={`group/row items-center hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors ${cellPad}`}
             >
               {/* Name */}
               <div className={`flex min-w-0 items-center gap-1 ${compact?'':'w-36'}`}>
                 {!compact && <span className="text-[10px] shrink-0">{colors.emoji}</span>}
                 <span title={quota.name} className={`${nameText} font-semibold text-text-primary ${compact?'[overflow-wrap:anywhere]':'truncate'}`}>
-                  {compact && name === 'weekly (7d)' ? 'Weekly' : compact && name === 'session (5h)' ? '5h' : name}
+                  {compact ? windowLabel(name) : name}
                 </span>
                 {imageCount != null && <span title={`${imageCount} images generated in this window`} className="inline-flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums text-text-muted">
                   <span aria-hidden="true" className="material-symbols-outlined text-[13px]">image</span>
@@ -235,7 +240,7 @@ export default function QuotaTable({
                 )}
 
                 <div className={`flex items-center justify-between gap-1 min-w-0 text-xs ${compact && !isUnlimited && !isCreditBalance ? 'shrink-0' : ''}`}>
-                  <span
+                  {!percentOnly && <span
                     className={`text-text-secondary tabular-nums ${compact ? 'min-w-0 [overflow-wrap:anywhere]' : 'truncate'} ${compact && !isUnlimited && !isCreditBalance ? 'w-[5.25rem] text-right' : ''}`}
                     title={
                       isUnlimited
@@ -252,9 +257,9 @@ export default function QuotaTable({
                       : `${quota.used.toLocaleString()} / ${quota.total > 0 ? quota.total.toLocaleString() : "∞"}${
                           quota.unit ? ` ${quota.unit}` : ""
                         }`}
-                  </span>
-                  <span className={`${compact && !isCreditBalance?'min-w-10 text-right':''} font-semibold tabular-nums ${isUnlimited ? "text-green-600 dark:text-green-400" : isCreditBalance ? "text-blue-600 dark:text-blue-400" : colors.text} shrink-0`}>
-                    {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%`}
+                  </span>}
+                  <span title={percentOnly ? `${100 - quota.remaining}% used` : undefined} className={`${percentOnly ? 'min-w-[3.75rem] text-right' : compact && !isCreditBalance ? 'min-w-10 text-right' : ''} font-semibold tabular-nums ${isUnlimited ? "text-green-600 dark:text-green-400" : isCreditBalance ? "text-blue-600 dark:text-blue-400" : colors.text} shrink-0`}>
+                    {isUnlimited ? "Unlimited" : isCreditBalance ? "" : `${quota.remaining}%${percentOnly ? " left" : ""}`}
                   </span>
                 </div>
               </div>
@@ -293,7 +298,7 @@ export default function QuotaTable({
                 <button
                   type="button"
                   onClick={() => onHideQuota(quota)}
-                  className={`inline-flex shrink-0 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5 ${compact ? "col-start-3 row-span-2 row-start-1 size-8 @[440px]:col-start-4 @[440px]:row-span-1" : "h-8 w-8"}`}
+                  className={`inline-flex shrink-0 items-center justify-center rounded-full text-text-muted transition hover:bg-black/5 hover:text-text-primary focus-visible:opacity-100 group-hover/row:opacity-100 dark:hover:bg-white/5 [@media(hover:hover)]:opacity-45 ${compact ? "col-start-3 row-span-2 row-start-1 size-8 @[440px]:col-start-4 @[440px]:row-span-1" : "h-8 w-8"}`}
                   title="Hide this quota row"
                   aria-label={`Hide quota ${quota.name}`}
                 >

@@ -45,9 +45,13 @@
 .quota-toolbar .qt-filters { flex: 1; align-items: flex-end; gap: 12px; font-size: 14px; }
 .quota-toolbar .qt-filters label { display: block; margin: 0 0 6px 2px; }
 .quota-toolbar .qt-filters .qt-clear { flex: none; padding-inline: 8px; height: var(--qt-height); }
-.quota-toolbar .qt-filters button.qt-control { width: 100%; justify-content: space-between; }
+.quota-toolbar .qt-filters button.qt-control { display: flex; width: 100%; justify-content: space-between; }
 .quota-toolbar select.qt-control { width: 100%; padding-right: 26px; text-overflow: ellipsis; background-position: right 9px center; }
+.quota-toolbar .qt-limits { position: relative; }
 .quota-toolbar .qt-limits:empty { display: none; }
+/* Sits on the same line as the filter labels. */
+.quota-toolbar .qt-limits-title { position: absolute; bottom: calc(100% + 6px); left: 2px; font-size: 14px; white-space: nowrap; }
+.quota-toolbar .qt-sep { width: 1px; height: 20px; margin-inline: 4px; background: var(--color-border); }
 .quota-toolbar .qt-limits label { padding-inline: 10px 6px; }
 .quota-toolbar .qt-limits label > span:first-child { color: var(--color-text-muted); }
 .quota-toolbar .qt-limits input { width: 36px; height: 24px; border: none; box-shadow: none; background: var(--color-surface-2); border-radius: 6px; text-align: center; font-variant-numeric: tabular-nums; appearance: textfield; padding: 0; outline: none; }
@@ -62,9 +66,12 @@
 }
 @container (max-width: 990px) {
   .quota-toolbar .qt-row:first-child { gap: 12px; }
-  .quota-toolbar .qt-filters, .quota-toolbar .qt-limits, .quota-toolbar .qt-toggles { width: 100%; max-width: none; flex: auto; }
-  .quota-toolbar .qt-limits label, .quota-toolbar .qt-toggles button { flex: 1; }
-  .quota-toolbar .qt-utilities { border: none; padding: 0; }
+  .quota-toolbar .qt-filters, .quota-toolbar .qt-limits { width: 100%; max-width: none; flex: auto; }
+  /* Grows beside the utilities; they wrap to their own line only when the toggles need it. */
+  .quota-toolbar .qt-toggles { flex: auto; }
+  .quota-toolbar .qt-toggles button { flex: 1; }
+  .quota-toolbar .qt-limits-title { position: static; margin-right: 4px; }
+  .quota-toolbar .qt-sep { margin-inline: 1px; }
 }
 .quota-toolbar .qt-short, .quota-toolbar .qt-settings { display: none; }
 @container (max-width: 590px) {
@@ -85,14 +92,15 @@
   }
   .quota-toolbar .qt-short { display: inline; }
   .quota-toolbar .qt-clear { font-size: 12px; }
-  .quota-toolbar .qt-limits .material-symbols-outlined { display: none; }
-  .quota-toolbar .qt-limits label { padding: 0 4px; }
+  .quota-toolbar .qt-limits .material-symbols-outlined, .quota-toolbar .qt-sep { display: none; }
+  .quota-toolbar .qt-limits-title { flex-basis: 100%; margin: 4px 0 0 8px; font-size: 12px; }
+  .quota-toolbar .qt-limits label { flex: 1; padding: 0 4px; }
   .quota-toolbar .qt-limits input { width: 31px; font-size: 14px; }
   .quota-toolbar .qt-toggles { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); }
   .quota-toolbar .qt-toggles button { grid-column: span 4; padding-inline: 2px; }
   .quota-toolbar .qt-toggles button:nth-child(-n+4) { grid-column: span 3; }
   .quota-toolbar .qt-toggles button:nth-child(-n+4) .material-symbols-outlined { display: none; }
-  .quota-toolbar .qt-utilities { grid-column: 2; grid-row: 2; width: auto; margin-left: 40px; justify-content: flex-end; gap: 3px; }
+  .quota-toolbar .qt-utilities { grid-column: 2; grid-row: 2; width: auto; margin-left: 40px; justify-content: flex-end; gap: 3px; border: none; padding: 0; }
   .quota-toolbar .qt-utilities > button:first-child { padding-inline: 1px; width: 46px; gap: 2px; }
   .quota-toolbar .qt-filters select { min-width: 0; max-width: 100%; }
 }
@@ -112,4 +120,8 @@
   .quota-toolbar .qt-toggles button { font-size: 11px; }
   .quota-toolbar .qt-limits input { width: 26px; font-size: 13px; }
   .quota-toolbar .qt-limits label { padding-inline: 1px; }
+}
+/* globals.css gives selects and inputs a 44px touch height; keep the controls beside them level. */
+@media (pointer: coarse) {
+  .quota-toolbar .qt-filters, .quota-toolbar .qt-limits { --qt-height: 44px; }
 }

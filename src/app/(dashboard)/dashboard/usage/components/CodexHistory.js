@@ -4,31 +4,36 @@ import { useEffect, useState } from 'react';
 import Card from '@/shared/components/Card';
 import SpeedHeading from './SpeedHeading';
 import { historyBatch, historyPage } from './speedFilters';
+import { getColorClasses } from './ProviderLimits/QuotaTable';
 import { SegmentedControl } from '@/shared/components';
 
-const periods=['24h','7d','30d'].map(value=>({value,label:value}));
+const periods=['24h','7d','30d'].map(value=>({value,label:value.replace('d','D')}));
 const views=[{value:'events',label:'Events'},{value:'samples',label:'Samples'},{value:'hours',label:'Hourly'}];
 const names={session:'5 hours',weekly:'Weekly',events:'Events'};
 const time=at=>at ? new Date(at).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
 const pct=value=>`${(100*value).toFixed(1)}%`;
 const points=value=>value==null?'—':`${value.toFixed(1)} pp`;
-const button='rounded-lg border border-border px-3 py-2 hover:bg-bg-subtle disabled:opacity-40';
+const button='lg-inset rounded-full px-4 py-2 font-medium hover:bg-surface-2 disabled:opacity-40';
 
+const plural=(n,one,many=one+'s')=>`${n} ${n===1?one:many}`;
+const amber='text-amber-800 dark:text-amber-300';
+const releaseReasons={inactive:'Account turned off',attempted:'Account already tried','model-cooldown':'Model cooling down','model-disabled':'Model disabled',unknown:'Unknown reason'};
+
+// One row = when · what kind · main fact, with the supporting numbers in a quieter line below.
 function describe(row,view) {
-  if (view==='hours') return [time(row.hour),names[row.bucket],row.bucket==='events'
-    ? `${row.switches} switches · ${row.drops} cache drops`
-    : `${points(row.used)} used · ${row.resets} resets · ${row.samples} samples`];
-  if (view==='samples') return [time(row.at),row.account,
-    `${names[row.bucket]} · ${row.remaining.toFixed(1)}% left · ${row.resets?'Reset observed · ':''}Next reset: ${time(row.deadline)}`];
+  if (view==='hours') return row.bucket==='events'
+    ? {at:row.hour,icon:'swap_horiz',label:'Events',main:`${plural(row.switches,'account switch','account switches')}, ${plural(row.drops,'cache drop')}`}
+    : {at:row.hour,icon:'schedule',label:names[row.bucket],main:`${points(row.used)} used`,
+      detail:[row.resets>0 && plural(row.resets,'reset'),plural(row.samples,'sample')]};
+  if (view==='samples') return {at:row.at,icon:'schedule',label:names[row.bucket],main:row.account,left:row.remaining,
+    detail:[!!row.resets && 'Reset observed',`Next reset ${time(row.deadline)}`]};
+  if (row.kind==='switch') return {at:row.at,icon:'swap_horiz',label:'Account switch',main:`${row.from} → ${row.to}`,
+    detail:[row.reason==='HTTP 429' ? `${{quota:'Quota exhausted',rate:'Rate limited'}[row.limitKind]||'Unknown limit'} (HTTP 429)` : releaseReasons[row.reason]||row.reason,`Session ${row.session}`]};
   const changes=[...(row.changes||[]),...(row.compact?['compact']:[])];
-  const reason=row.reason==='HTTP 429' ? `HTTP 429 · ${{quota:'Quota exhausted',rate:'Rate limited'}[row.limitKind]||'Unknown limit'}`
-    : row.reason==='unknown'?'Unknown reason':row.reason;
-  const details=[changes.length?'Observed: '+changes.join(', '):'No prefix change detected',
-    row.gapMs!=null && `${(row.gapMs/1000).toFixed(1)}s between samples`,
-    row.prefixDelta!=null && `System + tools: ${row.prefixDelta>0?'+':''}${row.prefixDelta} chars`].filter(Boolean);
-  return [time(row.at),`Session ${row.session}`,row.kind==='switch'
-    ? `${row.from} → ${row.to} · ${reason}`
-    : `${row.account} · Cache ${pct(row.before)} → ${pct(row.after)} · ${details.join(' · ')}`];
+  return {at:row.at,icon:'trending_down',label:'Cache drop',tone:amber,main:`${pct(row.before)} → ${pct(row.after)} cached`,
+    detail:[row.account,changes.length?'Changed: '+changes.join(', '):'No prefix change detected',
+      row.gapMs!=null && `${(row.gapMs/1000).toFixed(1)}s between samples`,
+      !!row.prefixDelta && `System + tools: ${row.prefixDelta>0?'+':''}${row.prefixDelta} chars`,`Session ${row.session}`]};
 }
 
 export default function CodexHistory({active=true, revision=0}) {
@@ -102,9 +107,16 @@ export default function CodexHistory({active=true, revision=0}) {
       </div>
       <ol className="mt-2 divide-y divide-border tabular-nums" key={`${view}-${page}-${period}`}>
         {rows.map((row,i)=>{
-          const [date,who,what]=describe(row,view);
-          return <li key={i} className="grid gap-1 py-2 sm:grid-cols-[9rem_12rem_minmax(0,1fr)] sm:gap-3">
-            <span className="text-text-secondary">{date}</span><span className="break-all font-medium">{who}</span><span className="break-words">{what}</span>
+          const {at,icon,label,tone='text-text-secondary',main,left,detail=[]}=describe(row,view);
+          const colors=left!=null && getColorClasses(left);
+          return <li key={i} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[9rem_minmax(0,1fr)_auto]">
+            <span className={`flex items-center gap-1.5 self-start font-medium ${tone}`}><span aria-hidden="true" className="material-symbols-outlined" style={{fontSize:16}}>{icon}</span>{label}</span>
+            <span className="col-span-full row-start-2 min-w-0 [overflow-wrap:anywhere] sm:col-span-1 sm:row-auto">
+              <span className="font-medium">{main}</span>
+              {left!=null && <span className={`ml-3 font-semibold ${colors.text}`}>{left.toFixed(1)}% left</span>}
+              {detail.some(Boolean) && <span className="mt-0.5 block text-text-secondary">{detail.filter(Boolean).join(' · ')}</span>}
+            </span>
+            <time className="col-start-2 row-start-1 text-right text-text-secondary sm:col-auto sm:row-auto" dateTime={new Date(at).toISOString()}>{time(at)}</time>
           </li>;
         })}
       </ol>
