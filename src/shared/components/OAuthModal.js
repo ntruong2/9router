@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import PropTypes from "prop-types";
 import { Modal, Button, Input } from "@/shared/components";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
+import { codexResult } from "./codexResult";
 
 // Providers using the dynamic-port local callback proxy.
 // Browser OAuth: popup → auto callback → auto exchange → poll-status.
@@ -35,7 +36,8 @@ const PASTE_TOKEN_PROVIDERS = {
  * - Localhost: Auto callback via popup message
  * - Remote: Manual paste callback URL
  */
-export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId }) {
+export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, onClose, oauthMeta, idcConfig, reconnectConnectionId, onCodexResult, onCodexRetry, queueEmail }) {
+  const queued = provider === "codex" && !!onCodexResult;
   const [step, setStep] = useState("waiting"); // waiting | input | success | error
   const [authData, setAuthData] = useState(null);
   const [callbackUrl, setCallbackUrl] = useState("");
@@ -86,6 +88,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   const exchangeTokens = useCallback(async (code, state) => {
     if (!authData) return;
     try {
+      if (queued && (!state || state !== authData.state)) throw new Error("Use the callback URL for this sign-in.");
       const res = await fetch(`/api/oauth/${provider}/exchange`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -106,12 +109,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (!res.ok) throw new Error(data.error);
 
       setStep("success");
-      onSuccessRef.current?.();
+      if (queued) onCodexResult(codexResult(data));
+      else onSuccessRef.current?.();
     } catch (err) {
       setError(err.message);
       setStep("error");
     }
-  }, [authData, provider, oauthMeta, reconnectConnectionId]);
+  }, [authData, provider, oauthMeta, reconnectConnectionId, queued, onCodexResult]);
 
   const completeXaiManualCode = useCallback(async (code) => {
     if (!authData?.state) return;
@@ -395,6 +399,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
       const res = await fetch(authorizeUrl.toString());
       const data = await res.json();
+      if (queued && !isOpenRef.current) return;
       if (!res.ok) throw new Error(data.error);
 
       // Codex: start proxy with server-side session (auto-exchange) + fallback to channels
@@ -471,6 +476,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         }
       }
 
+      if (queued && !isOpenRef.current) return;
       setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide, chatgptServerSide });
 
       // Take ownership of server-side proxies so close stops them exactly once
@@ -565,6 +571,14 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     startOAuthFlowRef.current();
   }, [isOpen, provider]);
 
+  useEffect(() => {
+    if (!queued) return;
+    return () => {
+      isOpenRef.current = false;
+      stopOwnedProxy();
+    };
+  }, [queued, stopOwnedProxy]);
+
   // Cleanup when the modal closes: abort polling and stop the proxy THIS
   // session started, exactly once. Deps are stable primitives, so unrelated
   // parent re-renders cannot reach the stop call (previously every parent
@@ -608,7 +622,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         if (data.status === "done") {
           callbackProcessedRef.current = true;
           setStep("success");
-          onSuccessRef.current?.();
+          if (queued) onCodexResult(codexResult(data));
+          else onSuccessRef.current?.();
           return;
         }
         if (data.status === "error") {
@@ -630,7 +645,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     };
     setTimeout(tick, POLL_INTERVAL_MS);
     return () => { cancelled = true; };
-  }, [authData]);
+  }, [authData, queued, onCodexResult]);
 
   // Listen for OAuth callback via multiple methods
   useEffect(() => {
@@ -639,6 +654,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
     // Handler for callback data - only process once
     const handleCallback = async (data) => {
+      if (queued && (!data?.state || data.state !== authData.state)) return;
       if (callbackProcessedRef.current) return; // Already processed
 
       const { code, token, state, error: callbackError, errorDescription } = data;
@@ -711,10 +727,14 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       window.removeEventListener("storage", handleStorage);
       if (channel) channel.close();
     };
-  }, [authData, exchangeTokens]);
+  }, [authData, exchangeTokens, queued]);
 
   // Handle manual URL input
   const handleManualSubmit = async () => {
+    if (queued) {
+      if (callbackProcessedRef.current) return;
+      callbackProcessedRef.current = true;
+    }
     try {
       setError(null);
 
@@ -875,6 +895,15 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   return (
     <Modal isOpen={isOpen} title={modalTitle} onClose={handleClose} size="lg">
       <div className="flex flex-col gap-4">
+        {queued && (
+          <div className="text-sm break-words">
+            <strong>{queueEmail}</strong>
+            <p>Đăng nhập và xác minh số điện thoại nếu OpenAI yêu cầu. Đóng hộp thoại để tạm dừng.</p>
+            {authData?.authUrl && (step === "input" || step === "waiting") && (
+              <a className="text-primary underline" href={authData.authUrl} target="_blank" rel="noopener noreferrer">Mở lại trang đăng nhập OpenAI</a>
+            )}
+          </div>
+        )}
         {/* Proxy OAuth (trae/windsurf/zed): browser flow; paste-token only when configured */}
         {PROXY_OAUTH_PROVIDERS.has(provider) && (step === "waiting" || step === "input" || step === "error") && (
           <>
@@ -1094,7 +1123,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
             <h3 className="text-lg font-semibold mb-2">Connection Failed</h3>
             <p className="text-sm text-red-600 mb-4">{error}</p>
             <div className="flex gap-2">
-              <Button onClick={startOAuthFlow} variant="secondary" fullWidth>
+              <Button onClick={queued ? onCodexRetry : startOAuthFlow} variant="secondary" fullWidth>
                 Try Again
               </Button>
               <Button onClick={handleClose} variant="ghost" fullWidth>
@@ -1113,6 +1142,9 @@ OAuthModal.propTypes = {
   provider: PropTypes.string,
   providerInfo: PropTypes.shape({ name: PropTypes.string }),
   onSuccess: PropTypes.func,
+  onCodexResult: PropTypes.func,
+  onCodexRetry: PropTypes.func,
+  queueEmail: PropTypes.string,
   onClose: PropTypes.func.isRequired,
   /** Extra metadata passed to /authorize and /exchange (e.g. gitlab clientId/baseUrl) */
   oauthMeta: PropTypes.object,

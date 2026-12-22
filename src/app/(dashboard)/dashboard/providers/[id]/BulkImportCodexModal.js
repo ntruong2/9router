@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Modal } from "@/shared/components";
+import { Button, Modal, OAuthModal } from "@/shared/components";
+import { parseEmails, restoreQueue, transition } from "./codexQueue";
 import { translate } from "@/i18n/runtime";
 
 const PLACEHOLDER = `[
@@ -23,7 +24,51 @@ function normalizeToArray(parsed) {
   return null;
 }
 
+const STORAGE_KEY = "codex.emailQueue.v1";
+const labels = { pending: "Đang chờ", connected: "Đã kết nối", skipped: "Đã bỏ qua" };
+
+function readQueue() {
+  try {
+    return restoreQueue(sessionStorage.getItem(STORAGE_KEY));
+  } catch {
+    return restoreQueue(null);
+  }
+}
+
 export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
+  const [queue, dispatch] = useReducer(transition, null, readQueue);
+  const { rows, attempt, mismatch } = queue;
+  const [emailMode, setEmailMode] = useState(rows.length > 0);
+  const [emailError, setEmailError] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const nextId = useRef(0);
+  const current = rows.find(row => row.status === "pending");
+  const onCodexResult = useCallback(({ email }) => {
+    dispatch({ type: "result", id: attempt, email });
+    onSuccess?.();
+  }, [attempt, onSuccess]);
+
+  useEffect(() => {
+    try {
+      if (rows.length) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(rows));
+      else sessionStorage.removeItem(STORAGE_KEY);
+      setStorageError(false);
+    } catch {
+      setStorageError(true);
+    }
+  }, [rows]);
+
+  const loadEmails = (event) => {
+    event.preventDefault();
+    const field = event.currentTarget.elements.emails;
+    try {
+      dispatch({ type: "load", emails: parseEmails(field.value) });
+      setEmailError(false);
+    } catch {
+      if (field.value.includes("----")) field.value = "";
+      setEmailError(true);
+    }
+  };
   const [jsonText, setJsonText] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [parseError, setParseError] = useState("");
@@ -83,8 +128,57 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
 
   const failedItems = result?.results?.filter((r) => !r.ok) || [];
 
+  if (attempt !== null) {
+    return (
+      <OAuthModal key={attempt} isOpen={isOpen} provider="codex" providerInfo={{ name: "Codex" }}
+        queueEmail={current.email} onCodexResult={onCodexResult}
+        onCodexRetry={() => dispatch({ type: "restart", id: attempt, nextId: ++nextId.current })}
+        onClose={() => dispatch({ type: "pause", id: attempt })} />
+    );
+  }
+
   return (
     <Modal isOpen={isOpen} title={translate("Bulk Add Codex Accounts")} onClose={handleClose}>
+      <div className="flex gap-2 mb-4">
+        <Button variant={emailMode ? "secondary" : "primary"} onClick={() => setEmailMode(false)}>JSON Tokens</Button>
+        <Button disabled={submitting} variant={emailMode ? "primary" : "secondary"} onClick={() => setEmailMode(true)}>Email OAuth</Button>
+      </div>
+      {emailMode ? (
+        <div className="flex flex-col gap-3 text-sm">
+          {storageError && <p role="alert">Không lưu được tiến độ trong tab. Đóng cửa sổ có thể mất danh sách.</p>}
+          {!rows.length ? (
+            <form onSubmit={loadEmails} className="flex flex-col gap-3">
+              <label htmlFor="codex-emails">Mỗi dòng một email. Không nhập mật khẩu, khóa 2FA hoặc OTP.</label>
+              <textarea id="codex-emails" name="emails" autoComplete="off" spellCheck={false} required
+                className="rounded border border-accent/30 bg-sidebar p-2 min-h-40" placeholder="user@example.com" />
+              {emailError && <p role="alert" className="text-red-500">Danh sách không hợp lệ. Chỉ nhập địa chỉ email.</p>}
+              <Button type="submit">Tạo hàng chờ</Button>
+            </form>
+          ) : (
+            <>
+              <p aria-live="polite">{Object.entries(labels).map(([status, label]) => `${label}: ${rows.filter(row => row.status === status).length}`).join(" · ")}</p>
+              {mismatch && <p role="alert" className="text-amber-600">Kết nối đã lưu nhưng email không khớp hoặc bị thiếu. Kiểm tra tài khoản trước khi tiếp tục.</p>}
+              {current && <p className="break-all">Tiếp theo: <strong>{current.email}</strong></p>}
+              <ul className="max-h-56 overflow-y-auto divide-y divide-accent/20">
+                {rows.map(row => (
+                  <li key={row.email} className="flex items-center justify-between gap-2 py-2">
+                    <span className="break-all">{row.email}</span>
+                    <span className="shrink-0 text-xs">{labels[row.status]}</span>
+                    {row.status === "skipped" && <Button size="sm" variant="ghost" onClick={() => dispatch({ type: "retry", email: row.email })}>Thử lại</Button>}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                {current && <>
+                  <Button onClick={() => dispatch({ type: "start", id: ++nextId.current })}>{mismatch ? "Thử lại" : "Tiếp tục với OpenAI"}</Button>
+                  <Button variant="secondary" onClick={() => dispatch({ type: "skip" })}>Bỏ qua</Button>
+                </>}
+                <Button variant="ghost" onClick={() => dispatch({ type: "load", emails: [] })}>Xóa danh sách</Button>
+              </div>
+            </>
+          )}
+        </div>
+      ) : (
       <div className="flex flex-col gap-4">
         <p className="text-xs text-text-muted">
           {translate(
@@ -139,6 +233,7 @@ export default function BulkImportCodexModal({ isOpen, onClose, onSuccess }) {
           </Button>
         </div>
       </div>
+      )}
     </Modal>
   );
 }
