@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSpeedRows, SPEED_PERIODS } from "@/lib/db/index.js";
-import { buildSpeedStats } from "@/shared/services/speedStats.js";
+import { buildSpeedStatsInSteps } from "@/shared/services/speedStats.js";
 import { readLiveSpeed } from "@/shared/services/liveSpeed.js";
 import { listPins } from '@/lib/db/repos/sessionPins.js';
 import { getProviderConnections } from '@/models';
@@ -22,19 +22,38 @@ function readPools() {
 
 export const dynamic = "force-dynamic";
 
+// A week of requests barely moves in a minute, and re-reading it is the costly part.
+const HISTORY_TTL_MS = { "7d": 60_000 };
+const history = new Map();
+function speedHistory(period) {
+  const previous = history.get(period);
+  if (previous && previous.expires > Date.now()) return previous.result;
+  const entry = { expires: Infinity };
+  entry.result = getSpeedRows(period).then(async ({ rows, accountNames, accountEmails = {} }) => {
+    const stats = await buildSpeedStatsInSteps(rows, { accountNames });
+    for (const row of stats.byAccount) row.email = accountEmails[row.connectionId];
+    stats.cacheSavings = cacheSavings(rows);
+    entry.expires = Date.now() + (HISTORY_TTL_MS[period] || 5000);
+    return { stats, accountNames };
+  }).catch(error => {
+    history.delete(period);
+    throw error;
+  });
+  history.set(period, entry);
+  return entry.result;
+}
+
 // Only cache aggregates, bounded to one entry per supported period per worker.
 const cache = new Map();
 function speedStats(period) {
   const previous = cache.get(period);
   if (previous && previous.expires > Date.now()) return previous.result;
   const entry = { expires: Infinity };
-  entry.result = getSpeedRows(period).then(async ({ rows, accountNames, accountEmails = {} }) => {
-    const stats = buildSpeedStats(rows, { accountNames });
-    for (const row of stats.byAccount) row.email = accountEmails[row.connectionId];
+  entry.result = speedHistory(period).then(async ({ stats: past, accountNames }) => {
+    const stats = { ...past };
     const pool = await readPools();
     stats.pools = pool?.pools ?? null;
     stats.health = healthRows(pool?.accounts || [],await getSettings(),globalThis[Symbol.for('9router.sessionLoad')]?.active || new Map());
-    stats.cacheSavings = cacheSavings(rows);
     stats.sessions = (await listPins()).map(({connectionId,...pin}) => ({
       ...pin, account:accountNames[connectionId] || connectionId.slice(0,8),
     }));

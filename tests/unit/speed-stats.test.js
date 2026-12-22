@@ -52,3 +52,12 @@ describe("speed stats", () => {
     expect(stats.byAccount.find((a) => a.connectionId === "conn-b").name).toBe("conn-b");
   });
 });
+
+it('gives the same summary when computed in steps', async () => {
+  const { buildSpeedStats, buildSpeedStatsInSteps } = await import('@/shared/services/speedStats.js');
+  const rows = Array.from({ length: 200 }, (_, i) => ({
+    timestamp: new Date(1e12 + i * 1000).toISOString(), provider: i % 2 ? 'codex' : 'claude', model: 'm', connectionId: `account-${i % 3}`,
+    tokens: { prompt_tokens: i * 1500, completion_tokens: 50 }, meta: { totalMs: 9000 + i, ttftMs: i % 3 ? 900 : 9000, routeMs: i },
+  }));
+  expect(await buildSpeedStatsInSteps(rows, { accountNames: {} })).toEqual(buildSpeedStats(rows));
+});

@@ -305,20 +305,44 @@ function buildUsageMeta(entry) {
 const SPEED_PERIOD_MS = { "1h": 3_600_000, "6h": 21_600_000, "24h": 86_400_000, "7d": 604_800_000 };
 export const SPEED_PERIODS = Object.keys(SPEED_PERIOD_MS);
 
-/** Rows with latency for speed stats over a recent window (bounded: history is per-request). */
-export async function getSpeedRows(period = "24h", limit = 20_000) {
+const SPEED_PAGE = 2000;
+// Memory guard only: far above a normal week, newest rows win.
+const SPEED_ROW_LIMIT = 300_000;
+const SPEED_META = ["totalMs", "ttftMs", "routeMs", "prepareMs", "upstreamMs", "headersMs", "firstTextMs", "discount"];
+
+function speedRow({ id, tokens, meta, ...row }) {
+  const all = parseJson(meta, {}) || {};
+  const kept = {};
+  for (const key of SPEED_META) if (all[key] !== undefined) kept[key] = all[key];
+  return { ...row, tokens: parseJson(tokens, {}) || {}, meta: kept };
+}
+
+/**
+ * Rows with latency for speed stats over a recent window, oldest first.
+ * SQLite reads block the worker, so read in pages and let requests run in between.
+ */
+export async function getSpeedRows(period = "24h") {
   const db = await getAdapter();
   const windowMs = SPEED_PERIOD_MS[period] || SPEED_PERIOD_MS["24h"];
   const cutoff = new Date(Date.now() - windowMs).toISOString();
-  const rows = db.all(
-    `SELECT timestamp, provider, model, connectionId, promptTokens, completionTokens, tokens, meta FROM usageHistory
-     WHERE timestamp >= ? AND meta LIKE '%totalMs%' ORDER BY timestamp DESC LIMIT ?`,
-    [cutoff, limit]
-  );
+  const rows = [];
+  let before = ["9999-12-31", 0];
+  while (rows.length < SPEED_ROW_LIMIT) {
+    const page = db.all(
+      `SELECT id, timestamp, provider, model, connectionId, promptTokens, completionTokens, tokens, meta FROM usageHistory
+       WHERE timestamp >= ? AND (timestamp, id) < (?, ?) AND meta LIKE '%totalMs%' ORDER BY timestamp DESC, id DESC LIMIT ?`,
+      [cutoff, ...before, SPEED_PAGE]
+    );
+    for (const row of page) rows.push(speedRow(row));
+    if (page.length < SPEED_PAGE) break;
+    before = [page.at(-1).timestamp, page.at(-1).id];
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  rows.reverse();
   const accountNames = await getConnectionMapCached();
   return {
     accountEmails: connCache.emails ?? {},
-    rows: rows.map((r) => ({ ...r, tokens: parseJson(r.tokens, {}) || {}, meta: parseJson(r.meta, {}) || {} })),
+    rows,
     accountNames,
   };
 }

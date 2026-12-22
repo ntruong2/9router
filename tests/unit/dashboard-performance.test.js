@@ -23,7 +23,8 @@ it('scopes provider details without returning accounts from other providers', as
   expect(JSON.stringify(data)).not.toContain('secret');
 });
 it('shares speed work by period, expires and retries failures', async () => {
-  vi.useFakeTimers();
+  // The aggregation yields with setImmediate, so that one stays real.
+  vi.useFakeTimers({ toFake: ['Date','setTimeout','clearTimeout','setInterval','clearInterval'] });
   const read = period => speed(new Request(`http://localhost/api/usage/speed?period=${period}`));
   const responses = await Promise.all([read('24h'),read('24h'),read('1h')]);
   const body = await responses[2].json();
