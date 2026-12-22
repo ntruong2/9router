@@ -42,7 +42,7 @@ function scheduleFlush() {
 }
 
 function toLogLine(level, args) {
-  return args.map(formatArg).join(" ");
+  return formatLogLine(level, args.map(formatArg).join(" "));
 }
 
 // Strip ANSI escape codes so terminal colors don't bleed into UI
@@ -62,7 +62,20 @@ function formatArg(arg) {
   }
 }
 
+const LEVEL_MARKS = { warn: "[WARN]", error: "[ERROR]" };
+const HAS_OWN_LEVEL = /^(?:[🟢🔵🟣🟡🟠🔴⚪🟤]\s|[▶⚙✗📊🔑⚠❌ℹ🔍📥📤💥🌊]|\[?(?:ERROR|BLOCKED|FATAL|WARN(?:ING)?|RETRY)\b)/iu;
+
+// Every stored line carries a time, and plain console.warn/error lines keep their level.
+export function formatLogLine(level, text, now = new Date()) {
+  if (!text.trim()) return null;
+  const [, stamp, body] = text.match(/^(\[\d\d:\d\d:\d\d\]\s*)?(.*)$/s);
+  const time = stamp || `[${[now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, "0")).join(":")}] `;
+  const mark = LEVEL_MARKS[level] && !HAS_OWN_LEVEL.test(body) ? `${LEVEL_MARKS[level]} ` : "";
+  return time + mark + body;
+}
+
 function appendLine(line) {
+  if (line === null) return;
   state.logs.push(line);
   const maxLines = CONSOLE_LOG_CONFIG.maxLines;
   if (state.logs.length > maxLines) {

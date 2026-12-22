@@ -180,7 +180,7 @@ const getPageInfo = (pathname) => {
     return {
       title: "Console Log",
       description: "Live server console output",
-      icon: "monitor",
+      icon: "terminal",
       breadcrumbs: [],
     };
   if (pathname === "/dashboard")

@@ -3,7 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { Card, Button } from '@/shared/components';
 import { CONSOLE_LOG_CONFIG } from '@/shared/constants/config';
-import { parseLine, selectLines, groupLines } from './consoleView';
+import { parseLine, selectLines, groupLines, formatLatency } from './consoleView';
 import './console.css';
 
 const colors = {
@@ -159,7 +159,7 @@ export default function ConsoleLogClient() {
         <div className="console-filter" data-active={level!=='All'} title={`Filter: ${level}`}>
         <svg className="console-mobile" aria-hidden="true" viewBox="0 0 20 20" width="18" height="18" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M3 5h14M6 10h8M9 15h2"/></svg>
         <select aria-label="Log level" className="lg-inset h-10 min-w-0 rounded-full px-3" value={level} onChange={e=>setLevel(e.target.value)}>
-          {['All','Request','Success','Warning','Error','Info'].map(value=><option key={value}>{value}</option>)}
+          {['All','Request','Success','Warning','Error','Info'].map(value=><option key={value} value={value}>{value==='All'?'All levels':value}</option>)}
         </select>
         </div>
         <div className="console-actions">
@@ -180,7 +180,10 @@ export default function ConsoleLogClient() {
       <div className="console-body relative">
         {notice && <span role="status" className="pointer-events-none absolute right-3 top-2 z-10 rounded-xl bg-surface px-3 py-2 text-xs shadow-md">{notice}</span>}
         <div ref={logRef} onScroll={onScroll} role="log" aria-label="Console logs" tabIndex={0} className="console-lines overflow-y-auto overscroll-contain border-t border-border bg-surface-2 py-2 font-mono text-xs text-text-main">
-          {!visible.length && <p className="p-5 text-center font-sans text-text-muted">{rows.length?'No matching logs.':'No console logs yet.'}</p>}
+          {!visible.length && <div className="p-5 text-center font-sans text-text-secondary">
+            <p>{rows.length?'No matching logs.':'No logs yet. New server output appears here as it happens.'}</p>
+            {rows.length>0 && <Button size="sm" variant="outline" className="mt-3" onClick={()=>{setQuery('');setLevel('All');}}>Clear filters</Button>}
+          </div>}
           {groupLines(visible).map(({lines})=>{
             const row=lines[0],open=selected===row.id;
             return <div key={row.id} className={row.level==='Error'?'bg-red-500/[.07]':''}>
@@ -188,7 +191,7 @@ export default function ConsoleLogClient() {
                 <span className="text-text-muted">{highlight(row.time||'—',term)}</span>
                 <span className={`border-l-2 pl-1 font-semibold ${colors[row.level]}`} style={{borderColor:row.tag||'transparent'}}>{highlight(row.label,term)}</span>
                 <span className="flex min-w-0 items-center gap-1"><span className="truncate">{highlight(row.text,term)}</span>{lines.length>1 && <strong className="shrink-0 rounded-md bg-black/5 px-1 dark:bg-white/10">×{lines.length}</strong>}</span>
-                <span className="console-duration">{highlight(row.latency,term)}</span>
+                <span className="console-duration">{highlight(formatLatency(row.latency),term)}</span>
               </button>
               {open && <div className="space-y-2 px-3 pb-3">
                 <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-xl bg-surface p-3 [overflow-wrap:anywhere]">{highlight(lines.map(line=>line.raw).join('\n'),term)}</pre>

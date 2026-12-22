@@ -23,6 +23,7 @@
   width:100%; text-align:left; align-items:center; gap:10px; padding:5px 16px; line-height:18px;
 }
 .console-head { border-top:1px solid var(--color-border); font-weight:500; padding-block:7px; }
+.console-head > :nth-child(2) { padding-left:6px; }
 .console-head > :last-child, .console-duration { text-align:right; }
 .console-line:focus-visible { outline-offset:-2px; }
 .console-lines mark { background:#fde68a; color:#422006; border-radius:2px; }

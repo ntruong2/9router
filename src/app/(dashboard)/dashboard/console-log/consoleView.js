@@ -16,12 +16,18 @@ export function parseLine(raw) {
   else if (status && (icon==='📤' || time || /^\d{3} \(/.test(body))) level=Number(status[1])>=400?'Error':'Success';
   const prefix = level==='Request' ? method : icon==='📊' ? null : status;
   const label = prefix?.[1] ?? ({Success:'OK',Request:'REQ',Warning:'WARN',Error:'ERROR',Info:'INFO'})[level];
-  let text = prefix ? body.slice(prefix[0].length).replace(/^\s*·?\s*/,'') : body;
+  // The label column already shows this level.
+  let text = prefix ? body.slice(prefix[0].length).replace(/^\s*·?\s*/,'') : body.replace(/^\[(?:WARN|ERROR)\]\s*/,'');
   const duration = icon==='📊' ? text.match(/^DONE (\d+ms) · /) :
     icon==='✗' ? text.match(/ · (\d+ms)(?=\s|$)/) :
     ['📤','💥'].includes(icon) ? text.match(/^\((\d+ms)\)\s*/) : null;
   if(duration) text=text.replace(duration[0],'');
   return {raw,time,tag:tags.get(tag),level,label,text:text || body || raw,latency:duration?.[1]};
+}
+
+export function formatLatency(latency) {
+  const ms=parseInt(latency,10);
+  return ms>=1000 ? `${(ms/1000).toFixed(1)}s` : latency||'';
 }
 
 export function groupLines(rows) {
