@@ -64,3 +64,12 @@ it('counts a reset separately, ignores duplicates and expires detail before tota
     expect(totals().n).toBeNull();
   } finally { db.close(); }
 });
+it('names accounts that were turned off without counting them in the forecast',async()=>{
+  const db=await database();
+  try {
+    recordQuota(db,'off-id',sample(0,20),now);
+    const result=readHistory(db,'24h',[{id:'off-id',provider:'codex',name:'Old account',isActive:false}],now,'samples');
+    expect(result.rows[0].account).toBe('Old account');
+    expect(result.forecast.session.enabled).toBe(0);
+  } finally { db.close(); }
+});

@@ -166,6 +166,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
         {/* Priority arrows */}
         <div className="flex shrink-0 flex-col">
           <button
+            aria-label={`Move ${displayName} up`}
             onClick={onMoveUp}
             disabled={isFirst}
             className={`p-0.5 rounded ${isFirst ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
@@ -173,6 +174,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
             <span className="material-symbols-outlined text-sm">keyboard_arrow_up</span>
           </button>
           <button
+            aria-label={`Move ${displayName} down`}
             onClick={onMoveDown}
             disabled={isLast}
             className={`p-0.5 rounded ${isLast ? "text-text-muted/30 cursor-not-allowed" : "hover:bg-sidebar text-text-muted hover:text-primary"}`}
@@ -196,9 +198,11 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
               {authLabel}
             </Badge>
             {hasAnyProxy && (
-              <Badge variant={proxyBadgeVariant} size="sm">
-                Proxy
-              </Badge>
+              <span className="min-w-0 max-w-full" title={[proxyDisplayText, maskedProxyUrl].filter(Boolean).join(" · ")}>
+                <Badge variant={proxyBadgeVariant} size="sm" className="max-w-full">
+                  <span className="max-w-[220px] truncate">{boundProxyPool ? `Proxy: ${boundProxyPool.name}` : boundProxyPoolId ? "Proxy missing" : "Legacy proxy"}</span>
+                </Badge>
+              </span>
             )}
             {isCooldown && connection.isActive !== false && <CooldownTimer until={modelLockUntil} />}
             {connection.lastError && connection.isActive !== false && (
@@ -216,7 +220,8 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
               </Badge>
             )}
           </div>
-          {hasAnyProxy && (
+          {/* A healthy pool is fully described by its badge; spell out only the unusual cases. */}
+          {hasAnyProxy && (!boundProxyPool || noProxyText) && (
             <div className="mt-1 flex items-center gap-2 flex-wrap">
               <span className="max-w-full truncate text-[11px] text-text-muted sm:max-w-[420px]" title={proxyDisplayText}>
                 {proxyDisplayText}
@@ -300,7 +305,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
             <span className="material-symbols-outlined text-[18px]">edit</span>
             <span className="text-[10px] leading-tight whitespace-nowrap">Edit</span>
           </button>
-          <button onClick={onDelete} className="flex flex-col items-center rounded px-1.5 py-1 text-red-500 hover:bg-red-500/10">
+          <button onClick={onDelete} className="flex flex-col items-center rounded px-1.5 py-1 text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500">
             <span className="material-symbols-outlined text-[18px]">delete</span>
             <span className="text-[10px] leading-tight whitespace-nowrap">Delete</span>
           </button>

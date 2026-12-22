@@ -14,7 +14,7 @@ export async function GET(request) {
       !Number.isInteger(page) || page<0 || page>100000) return Response.json({error:'Invalid history query'},{status:400});
   try {
     const db=await getAdapter();
-    const accounts=await getProviderConnections({provider:'codex',isActive:true});
+    const accounts=await getProviderConnections({provider:'codex'});
     return Response.json(readHistory(db,period,accounts,Date.now(),view,page),{headers:{'Cache-Control':'no-store'}});
   } catch {
     return Response.json({error:'Unable to load Codex history'},{status:500});

@@ -89,8 +89,10 @@ function forecast(accounts,bucket,now) {
 export function readHistory(db,period,accounts,now=Date.now(),view='events',page=0) {
   const start=now-({'24h':1,'7d':7,'30d':30}[period])*DAY;
   const detail=Math.max(start,now-7*DAY);
-  const active=accounts.filter(c=>c.provider==='codex' && c.isActive!==false);
-  const names=new Map(active.map(c=>[account(c.id),c.name || c.email || account(c.id).slice(0,8)]));
+  const codex=accounts.filter(c=>c.provider==='codex');
+  const active=codex.filter(c=>c.isActive!==false);
+  // Accounts turned off since keep their name in past rows.
+  const names=new Map(codex.map(c=>[account(c.id),c.name || c.email || account(c.id).slice(0,8)]));
   const label=ref=>names.get(ref)||ref?.slice(0,8);
   const hours=db.all(`SELECT * FROM codexHours WHERE hour BETWEEN ? AND ? ORDER BY hour DESC,bucket`,[hourOf(start),now]);
   // Recompute the first partial hour where raw observations are still retained.

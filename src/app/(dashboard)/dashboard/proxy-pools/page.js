@@ -11,6 +11,13 @@ function getStatusVariant(status) {
   return "default";
 }
 
+// "active" here means the last test passed; whether the pool is on is the toggle's job.
+const TEST_LABELS = { active: "Working", error: "Failed" };
+
+const RELAY_LABELS = { vercel: "Vercel relay", cloudflare: "Cloudflare relay", deno: "Deno relay", netlify: "Netlify relay" };
+
+const ROW_ACTION = "flex flex-col items-center rounded px-1.5 py-1 text-text-muted transition-colors disabled:opacity-50";
+
 function formatDateTime(value) {
   if (!value) return "Never";
   const date = new Date(value);
@@ -630,12 +637,8 @@ export default function ProxyPoolsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-xl font-semibold sm:text-2xl">Proxy Pools</h1>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+      <div className="flex justify-end">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="relative" ref={relayMenuRef}>
             <Button
               size="sm"
@@ -735,9 +738,9 @@ export default function ProxyPoolsPage() {
               {allSelected ? "Unselect visible" : "Select all visible"}
             </label>
           )}
-          <Badge variant="default">Total: {proxyPools.length}</Badge>
-          <Badge variant="success">Active: {activeCount}</Badge>
-          <span className="text-xs text-text-muted">Showing {visiblePools.length} · Shift+click to select a range</span>
+          <span className="text-xs text-text-muted sm:ml-auto" title="Shift+click checkboxes to select a range">
+            {visiblePools.length !== proxyPools.length ? `Showing ${visiblePools.length} · ` : ""}{activeCount} of {proxyPools.length} enabled
+          </span>
         </div>
 
         {(selectedIds.length > 0 || healthChecking) && (
@@ -802,26 +805,13 @@ export default function ProxyPoolsPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <p className="min-w-0 max-w-full truncate text-sm font-medium sm:max-w-[18rem]">{pool.name}</p>
                     <Badge variant={getStatusVariant(pool.testStatus)} size="sm" dot>
-                      {pool.testStatus || "unknown"}
+                      {TEST_LABELS[pool.testStatus] || "Not tested"}
                     </Badge>
-                    <Badge variant={pool.isActive ? "success" : "default"} size="sm">
-                      {pool.isActive ? "active" : "inactive"}
-                    </Badge>
-                    {pool.type === "vercel" && (
-                      <Badge variant="default" size="sm">vercel relay</Badge>
-                    )}
-                    {pool.type === "cloudflare" && (
-                      <Badge variant="default" size="sm">cloudflare relay</Badge>
-                    )}
-                    {pool.type === "deno" && (
-                      <Badge variant="default" size="sm">deno relay</Badge>
-                    )}
-                    {pool.type === "netlify" && (
-                      <Badge variant="default" size="sm">netlify relay</Badge>
-                    )}
-                    <Badge variant="default" size="sm">
-                      {pool.boundConnectionCount || 0} bound
-                    </Badge>
+                    {!pool.isActive && <Badge variant="default" size="sm">Disabled</Badge>}
+                    {RELAY_LABELS[pool.type] && <Badge variant="default" size="sm">{RELAY_LABELS[pool.type]}</Badge>}
+                    <span className="text-xs text-text-muted">
+                      {pool.boundConnectionCount ? `${pool.boundConnectionCount} ${pool.boundConnectionCount === 1 ? "account" : "accounts"}` : "Not in use"}
+                    </span>
                   </div>
                   <p className="text-xs text-text-muted truncate mt-1">{pool.proxyUrl}</p>
                   {pool.noProxy ? (
@@ -829,21 +819,15 @@ export default function ProxyPoolsPage() {
                   ) : null}
                   <p className="text-[11px] text-text-muted mt-1">
                     Last tested: {formatDateTime(pool.lastTestedAt)}
-                    {pool.lastError ? ` · ${pool.lastError}` : ""}
+                    {pool.lastError ? <span className="text-red-600 dark:text-red-400"> · {pool.lastError}</span> : null}
                   </p>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-end gap-1">
-                  <Toggle
-                    size="sm"
-                    checked={pool.isActive === true}
-                    onChange={() => handleToggleActive(pool)}
-                    title={pool.isActive ? "Disable" : "Enable"}
-                  />
                   <button
                     onClick={() => handleTest(pool.id)}
-                    className="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary"
+                    className={`${ROW_ACTION} hover:bg-black/5 hover:text-primary dark:hover:bg-white/5`}
                     title="Test proxy"
                     disabled={testingId === pool.id}
                   >
@@ -853,21 +837,29 @@ export default function ProxyPoolsPage() {
                     >
                       {testingId === pool.id ? "progress_activity" : "science"}
                     </span>
+                    <span className="text-[10px] leading-tight">Test</span>
                   </button>
                   <button
                     onClick={() => openEditModal(pool)}
-                    className="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary"
-                    title="Edit"
+                    className={`${ROW_ACTION} hover:bg-black/5 hover:text-primary dark:hover:bg-white/5`}
                   >
                     <span className="material-symbols-outlined text-[18px]">edit</span>
+                    <span className="text-[10px] leading-tight">Edit</span>
                   </button>
                   <button
                     onClick={() => handleDelete(pool)}
-                    className="p-2 rounded hover:bg-red-500/10 text-red-500"
-                    title="Delete"
+                    className={`${ROW_ACTION} hover:bg-red-500/10 hover:text-red-500`}
                   >
                     <span className="material-symbols-outlined text-[18px]">delete</span>
+                    <span className="text-[10px] leading-tight">Delete</span>
                   </button>
+                  <Toggle
+                    size="sm"
+                    className="ml-1"
+                    checked={pool.isActive === true}
+                    onChange={() => handleToggleActive(pool)}
+                    title={pool.isActive ? "Disable" : "Enable"}
+                  />
                 </div>
               </div>
             ))}
