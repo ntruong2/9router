@@ -4,9 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { Card, Badge } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
+import { BLOCKED_OVERRIDE_HEADERS } from "@/shared/constants/headerOverrides";
 
 // Mirrors the server-side gate in /api/providers/[id]/overrides — client check is UX only
-const BLOCKED_HEADERS = ["host", "content-length", "content-type", "connection", "transfer-encoding", "authorization", "cookie"];
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
 
 export default function CustomConfigCard({ providerId }) {
@@ -49,7 +49,7 @@ export default function CustomConfigCard({ providerId }) {
         notify.error(`Invalid header name: ${name}`);
         return;
       }
-      if (BLOCKED_HEADERS.includes(name.toLowerCase())) {
+      if (BLOCKED_OVERRIDE_HEADERS.has(name.toLowerCase())) {
         notify.error(`Header ${name} cannot be overridden`);
         return;
       }

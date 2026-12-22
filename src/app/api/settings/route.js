@@ -13,8 +13,9 @@ const SETTINGS_RESPONSE_HEADERS = {
   "Cache-Control": "no-store"
 };
 
-// Secrets must never be mass-assigned from request body (CWE-915)
-const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted"];
+// Never mass-assigned from the request body (CWE-915): secrets, and header overrides,
+// which are only valid after the checks in /api/providers/[id]/overrides
+const PROTECTED_SETTING_KEYS = ["password", "mitmSudoEncrypted", "providerOverrides"];
 
 export async function GET() {
   try {

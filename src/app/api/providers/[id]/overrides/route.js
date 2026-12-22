@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSettings, updateSettings } from "@/lib/localDb";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { resolveProviderAlias } from "open-sse/services/model.js";
+import { BLOCKED_OVERRIDE_HEADERS } from "@/shared/constants/headerOverrides";
 
 export const dynamic = "force-dynamic";
 
@@ -10,16 +11,6 @@ const MAX_HEADERS = 20;
 const MAX_HEADER_VALUE_LENGTH = 8192;
 // RFC 7230 token subset: letters, digits, hyphen (no spaces, no unicode)
 const HEADER_NAME_RE = /^[A-Za-z0-9-]+$/;
-// Request-structure / auth headers a user override must never touch
-const BLOCKED_HEADERS = new Set([
-  "host",
-  "content-length",
-  "content-type",
-  "connection",
-  "transfer-encoding",
-  "authorization",
-  "cookie",
-]);
 
 /**
  * Validate + normalize an override payload. Returns { override } or { error }.
@@ -47,7 +38,7 @@ function normalizeOverride({ headers }) {
       if (value.length > MAX_HEADER_VALUE_LENGTH) {
         return { error: `Header ${name} value too long (max ${MAX_HEADER_VALUE_LENGTH})` };
       }
-      if (BLOCKED_HEADERS.has(name.toLowerCase())) {
+      if (BLOCKED_OVERRIDE_HEADERS.has(name.toLowerCase())) {
         return { error: `Header ${name} cannot be overridden` };
       }
       clean[name] = value;
