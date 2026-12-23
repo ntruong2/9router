@@ -39,6 +39,8 @@ vi.mock("open-sse/handlers/imageGenerationCore.js", () => ({ handleImageGenerati
 
 const { parseImageEditRequest, handleImageEdit, MAX_EDIT_IMAGES } = await import("../../src/sse/handlers/imageEdit.js");
 
+const { handleImageGeneration } = await import("../../src/sse/handlers/imageGeneration.js");
+
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]);
 const pngFile = (name = "a.png", type = "image/png") => new File([PNG], name, { type });
@@ -316,5 +318,56 @@ describe("long-running edits (Cloudflare 120s idle cut)", () => {
     expect(await first.json()).toEqual({ created: 1, data: [{ b64_json: "AAA" }] });
     expect(await second.json()).toEqual({ created: 1, data: [{ b64_json: "AAA" }] });
     expect(mocks.core).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("/v1/images/generations", () => {
+  const generate = (body = {}, headers = {}) => handleImageGeneration(new Request("http://localhost/v1/images/generations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ model: "codex/gpt-image-2.6", prompt: "a secret castle", ...body }),
+  }));
+
+  it("keeps a slow plain-JSON generation alive so a proxy does not cut it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      let finish;
+      mocks.core.mockReturnValue(new Promise((r) => { finish = () => r({
+        success: true,
+        response: new Response(JSON.stringify({ created: 1, data: [{ b64_json: "SLOW" }] }), { headers: { "Content-Type": "application/json" } }),
+      }); }));
+      const pending = generate();
+      while (!mocks.core.mock.calls.length) await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(21000);
+      const res = await pending;
+      expect(res.status).toBe(200);
+      await vi.advanceTimersByTimeAsync(130000);
+      finish();
+      await vi.advanceTimersByTimeAsync(10);
+      const text = await res.text();
+      expect(text).toMatch(/^ {10,}\{/);
+      expect(JSON.parse(text).data[0].b64_json).toBe("SLOW");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the real status of a fast failure and logs its reason without the prompt or secrets", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const error = "Invalid size for 'a secret castle' user@example.com Bearer abc.def sk-live123 data:image/png;base64,AAAA";
+      mocks.core.mockResolvedValue({ success: false, status: 400, error, response: Response.json({ error: { message: error } }, { status: 400 }) });
+      const res = await generate();
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain("Invalid size");
+      const line = [...warn.mock.calls, ...out.mock.calls].flat().map(String).find((l) => l.includes("failed 400"));
+      expect(line).toContain("Invalid size");
+      for (const secret of ["a secret castle", "user@example.com", "abc.def", "sk-live123", "AAAA"]) expect(line).not.toContain(secret);
+    } finally {
+      warn.mockRestore();
+      out.mockRestore();
+    }
   });
 });

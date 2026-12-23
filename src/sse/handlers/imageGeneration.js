@@ -80,7 +80,7 @@ export async function handleImageGeneration(request, { readBody = readJsonBody, 
   // non-stream flow runs underneath so account fallback, locks and combos keep working.
   // Opening SSE per attempt meant a slow upstream error (e.g. Antigravity 429 after ~17s) ended
   // the stream without locking the account or trying the next one.
-  const run = async () => {
+  const run = () => logImageFailure(async () => {
     const comboModels = await getComboModels(modelStr);
     if (comboModels) {
       const comboStrategies = settings.comboStrategies || {};
@@ -98,7 +98,7 @@ export async function handleImageGeneration(request, { readBody = readJsonBody, 
       });
     }
     return handleSingleModelImage(body, modelStr, { wantsStream: false, binaryOutput, preferredConnectionId, apiKey, endpoint: url.pathname, edit, signal: request.signal, queueTimeoutMs: settings.imageQueueTimeoutMs, jobTimeoutMs: settings.imageJobTimeoutMs, startedAt });
-  };
+  }, { modelStr, prompt: body.prompt, startedAt });
 
   // Look the key up BEFORE starting work: a retried request must reuse the first run instead of
   // calling the provider (and spending quota) again.
@@ -123,12 +123,42 @@ export async function handleImageGeneration(request, { readBody = readJsonBody, 
   responsePromise ??= run();
   if (openAiStream && !binaryOutput) return openAiSseFromResponse(responsePromise, "image_edit");
   if (wantsStream && !binaryOutput) return sseFromResponse(responsePromise);
-  // Edits routinely take 60-120s. Behind Cloudflare an origin that sends nothing for ~100s is cut
+  // Images routinely take 60-150s. Behind Cloudflare an origin that sends nothing for ~100s is cut
   // (HTTP 524, or a bare TCP reset for some clients), and the upload itself already uses part of that
-  // budget. So a plain-JSON edit that is not done within 20s is answered early with HTTP 200 and kept
+  // budget. So a plain-JSON request that is not done within 20s is answered early with HTTP 200 and kept
   // alive with whitespace until the body is ready.
-  if (edit && !binaryOutput) return jsonWithKeepalive(responsePromise, JSON_KEEPALIVE_AFTER_MS);
+  if (!binaryOutput) return jsonWithKeepalive(responsePromise, JSON_KEEPALIVE_AFTER_MS);
   return responsePromise;
+}
+
+// One line per failed image request: status, duration and reason. Request-scoped errors lock no
+// account, so without this they leave no trace. Never logs the prompt or credentials.
+async function logImageFailure(work, { modelStr, prompt, startedAt }) {
+  const warn = (status, reason) => {
+    const text = (typeof reason === "string" ? reason : JSON.stringify(reason) || "")
+      .replaceAll(String(prompt).length > 7 ? String(prompt) : "\0", "<prompt>")
+      .replace(/data:[^\s"']+/gi, "<data>")
+      .replace(/(bearer\s+)[^\s"']+/gi, "$1<redacted>")
+      .replace(/\b(?:sk-|eyJ)[\w.*-]+/g, "<redacted>")
+      .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "<email>")
+      .replace(/\s+/g, " ")
+      .slice(0, 300);
+    log.warn("IMAGE", `[${modelStr}] failed ${status} after ${((Date.now() - startedAt) / 1000).toFixed(1)}s: ${text}`);
+  };
+  try {
+    const response = await work();
+    // 499 is a client disconnect and has its own line.
+    if (!response.ok && response.status !== 499) {
+      const text = await response.clone().text().catch(() => "");
+      let json;
+      try { json = JSON.parse(text); } catch {}
+      warn(response.status, json?.error?.message || json?.error || json?.message || text);
+    }
+    return response;
+  } catch (error) {
+    warn("(exception)", error?.message || "unknown error");
+    throw error;
+  }
 }
 
 const JSON_KEEPALIVE_AFTER_MS = 20000;
